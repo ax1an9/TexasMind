@@ -73,19 +73,25 @@ export default function Lobby({ onJoinRoom, onOpenProfile, onOpenReplays }) {
   return (
     <div className={styles.lobby}>
       <header className={styles.header}>
-        <h1 className={styles.title}>Texas Hold'em</h1>
+        <div className={styles.brand}>
+          <span className={styles.brandIcon}>♠</span>
+          <span className={styles.title}>TexasMind</span>
+        </div>
         <div className={styles.headerRight}>
           <LanguageSwitcher />
           {onOpenReplays && (
-            <button className={styles.createBtn} onClick={onOpenReplays}>
-              {t('common:replays')}
+            <button className={styles.navBtn} onClick={onOpenReplays}>
+              ↺ {t('common:replays')}
             </button>
           )}
-          <div className={styles.user} onClick={() => onOpenProfile && onOpenProfile(userId)} style={{ cursor: 'pointer' }}>
+          <button
+            className={styles.userPill}
+            onClick={() => onOpenProfile && onOpenProfile(userId)}
+          >
             <span className={styles.dot} />
-            {userId}
-          </div>
-          <button className={styles.joinBtn} onClick={disconnect}>
+            <span>{userId}</span>
+          </button>
+          <button className={styles.navBtn} onClick={disconnect}>
             {t('common:logout')}
           </button>
         </div>
@@ -93,43 +99,60 @@ export default function Lobby({ onJoinRoom, onOpenProfile, onOpenReplays }) {
 
       <div className={styles.content}>
         <div className={styles.sectionHeader}>
-          <h2 className={styles.sectionTitle}>{t('lobby:roomList')}</h2>
+          <div className={styles.sectionLeft}>
+            <h2 className={styles.sectionTitle}>{t('lobby:roomList')}</h2>
+            <span className={styles.tableCount}>{rooms.length}</span>
+          </div>
           <button className={styles.createBtn} onClick={() => setShowCreate(true)}>
-            {t('lobby:createRoom')}
+            + {t('lobby:createRoom')}
           </button>
         </div>
 
         {joinError && (
-          <div className={styles.empty} role="alert">{joinError}</div>
+          <div className={styles.errorBanner} role="alert">{joinError}</div>
         )}
 
         {rooms.length === 0 ? (
           <div className={styles.empty}>{t('lobby:noRooms')}</div>
         ) : (
-          <div className={styles.roomList}>
-            {rooms.map(room => {
-              const statusKey = (room.status || 'CLOSED').toLowerCase();
-              return (
-                <div key={room.roomId} className={styles.roomCard}>
-                  <div className={styles.roomInfo}>
-                    <span className={styles.roomName}>{room.name}</span>
-                    <span className={styles.roomMeta}>
-                      {room.currentPlayers}/{room.maxPlayers} {t('lobby:players')}
-                    </span>
-                    <span className={`${styles.status} ${styles[statusKey] || ''}`}>
-                      {statusMap[room.status] || t('lobby:statusClosed')}
-                    </span>
+          <div className={styles.tableWrap}>
+            <div className={styles.tableHead}>
+              <span>{t('common:room')}</span>
+              <span>{t('lobby:players')}</span>
+              <span>Status</span>
+              <span style={{ textAlign: 'right' }}>Action</span>
+            </div>
+            <div className={styles.roomList}>
+              {rooms.map(room => {
+                const statusKey = (room.status || 'CLOSED').toLowerCase();
+                return (
+                  <div key={room.roomId} className={styles.roomCard}>
+                    <div className={styles.roomNameCell}>
+                      <span className={styles.spadeGlyph}>♠</span>
+                      <span className={styles.roomName}>{room.name}</span>
+                    </div>
+                    <div className={styles.roomMeta}>
+                      {room.currentPlayers} / {room.maxPlayers}
+                    </div>
+                    <div>
+                      <span className={`${styles.status} ${styles[statusKey] || ''}`}>
+                        <span className={styles.statusDot} />
+                        {statusMap[room.status] || t('lobby:statusClosed')}
+                      </span>
+                    </div>
+                    <div className={styles.actionCell}>
+                      <button
+                        className={styles.joinBtn}
+                        onClick={() => handleJoin(room.roomId)}
+                        disabled={room.status !== 'WAITING' || room.currentPlayers >= room.maxPlayers}
+                      >
+                        {t('lobby:join')}
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    className={styles.joinBtn}
-                    onClick={() => handleJoin(room.roomId)}
-                    disabled={room.status !== 'WAITING' || room.currentPlayers >= room.maxPlayers}
-                  >
-                    {t('lobby:join')}
-                  </button>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

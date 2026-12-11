@@ -24,6 +24,7 @@ poker-web/dist/
 .env.local
 data/
 poker-agent/data/
+refer/
 
 # IDE & local agent tooling
 .idea/

@@ -6,44 +6,55 @@ import styles from './Player.module.css';
 export default function Player({ player, isCurrentPlayer, isSelf }) {
   const { t } = useTranslation(['common']);
 
-  if (!player) return <div className={styles.empty} />;
+  if (!player) return null;
 
   const stateLabel = player.folded ? t('common:folded')
     : player.allIn ? t('common:allInStatus')
     : isCurrentPlayer ? t('common:thinking')
     : '';
 
+  const cards = player.holeCards && player.holeCards.length > 0
+    ? player.holeCards
+    : (player.folded ? [] : [{ hidden: true }, { hidden: true }]);
+
   return (
-    <div className={`${styles.player} ${isCurrentPlayer ? styles.active : ''} ${isSelf ? styles.self : ''}`}>
-      <div className={styles.name}>
-        {player.seatId}
-        {player.agentType && (
-          <span className={player.agentType === 'react' ? styles.agentReact : styles.agentSimple}>
-            {player.agentType === 'react' ? 'ReAct' : 'Simple'}
-          </span>
-        )}
+    <div
+      className={`${styles.pod} ${isCurrentPlayer ? styles.active : ''} ${player.folded ? styles.folded : ''}`}
+    >
+      <div className={styles.cardsBehind}>
+        {cards.map((c, idx) => (
+          <Card
+            key={idx}
+            rank={c.rank}
+            suit={c.suit}
+            hidden={Boolean(c.hidden)}
+            size="sm"
+          />
+        ))}
       </div>
-      <div className={styles.chips}>${player.chips}</div>
-      {stateLabel && <div className={styles.state}>{stateLabel}</div>}
-      {!player.agentType && <PlayerHUD playerId={player.seatId} isSelf={isSelf} />}
-      <div className={styles.cards}>
-        {player.holeCards && player.holeCards.length > 0 ? (
-          player.holeCards.map((c, i) => (
-            <Card key={i} rank={c.rank} suit={c.suit} />
-          ))
-        ) : (
-          <>
-            <Card hidden />
-            <Card hidden />
-          </>
-        )}
+
+      <div className={styles.body}>
+        <div className={styles.topRow}>
+          <span className={styles.name}>{player.seatId}</span>
+          {player.agentType && (
+            <span className={player.agentType === 'react' ? styles.badgeReact : styles.badgeSimple}>
+              {player.agentType === 'react' ? 'ReAct AI' : 'Simple AI'}
+            </span>
+          )}
+        </div>
+
+        <div className={styles.chipsRow}>
+          <span className={styles.chips}>${player.chips}</span>
+          {player.roundContribution > 0 && (
+            <span className={styles.betPill}>{t('common:bet')} ${player.roundContribution}</span>
+          )}
+        </div>
+
+        {stateLabel && <div className={styles.stateLabel}>{stateLabel}</div>}
+        {player.handRankDisplay && <div className={styles.handRank}>{player.handRankDisplay}</div>}
+
+        {!player.agentType && <PlayerHUD playerId={player.seatId} isSelf={isSelf} />}
       </div>
-      {player.roundContribution > 0 && (
-        <div className={styles.bet}>{t('common:bet')}: ${player.roundContribution}</div>
-      )}
-      {player.handRankDisplay && (
-        <div className={styles.handRank}>{player.handRankDisplay}</div>
-      )}
     </div>
   );
 }

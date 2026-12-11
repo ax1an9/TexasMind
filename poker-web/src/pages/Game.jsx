@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWebSocket } from '../context/WebSocketContext';
 import Board from '../components/Board';
+import Card from '../components/Card';
 import Player from '../components/Player';
+import PlayerHUD from '../components/PlayerHUD';
 import ActionBar from '../components/ActionBar';
 import HintPanel from '../components/HintPanel';
 import LanguageSwitcher from '../components/LanguageSwitcher';
@@ -141,8 +143,11 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   return (
     <div className={styles.game}>
       <header className={styles.header}>
-        <span className={styles.roomName}>{t('common:room')}: {roomState?.roomName || roomName || roomId}</span>
-        {inGame && <span className={styles.phase}>{gameState?.phase}</span>}
+        <div className={styles.headerLeft}>
+          <span className={styles.brand}><span>♠</span> TexasMind</span>
+          <span className={styles.roomPill}>{roomState?.roomName || roomName || roomId}</span>
+          {inGame && <span className={styles.phase}>{gameState?.phase}</span>}
+        </div>
         <div className={styles.headerRight}>
           <LanguageSwitcher />
           <button className={styles.leaveBtn} onClick={onLeave}>{t('game:leaveRoom')}</button>
@@ -252,85 +257,107 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
           </div>
         </div>
       ) : (
-        <>
-          <div className={styles.table}>
-            <div className={styles.opponentsRow}>
-              {opponents.map(p => (
-                <Player
-                  key={p.seatId}
-                  player={p}
-                  isCurrentPlayer={p.seatId === gameState?.currentPlayerId}
-                  isSelf={false}
-                />
-              ))}
-            </div>
+        <div className={styles.playLayout}>
+          <div className={styles.tableStage}>
+            <div className={styles.feltTable}>
+              <div className={styles.opponentsArc}>
+                {opponents.map(p => (
+                  <Player
+                    key={p.seatId}
+                    player={p}
+                    isCurrentPlayer={p.seatId === gameState?.currentPlayerId}
+                    isSelf={false}
+                  />
+                ))}
+              </div>
 
-            <Board cards={gameState?.board} pot={displayPot} />
+              <div className={styles.boardCenter}>
+                <Board cards={gameState?.board} pot={displayPot} />
+              </div>
 
-            <div className={styles.selfRow}>
-              {self && (
-                <Player
-                  player={self}
-                  isCurrentPlayer={self.seatId === gameState?.currentPlayerId}
-                  isSelf={true}
-                />
+              {gameResult && (
+                <div className={styles.resultBanner}>
+                  <span className={styles.resultTitle}>
+                    🏆 {gameResult.winnerSeatId === userId
+                      ? t('game:youWon')
+                      : t('game:playerWon', { name: gameResult.winnerSeatId })}
+                  </span>
+                  {gameResult.chipChanges && (() => {
+                    const winnerGain = gameResult.chipChanges[gameResult.winnerSeatId];
+                    return (
+                      <>
+                        <span className={styles.resultPot}>
+                          {t('game:wonPot', { amount: winnerGain >= 0 ? winnerGain : gameResult.potAmount })}
+                        </span>
+                        <span className={styles.chipChanges}>
+                          {Object.entries(gameResult.chipChanges).map(([id, change]) => (
+                            <span key={id} className={change >= 0 ? styles.positive : styles.negative}>
+                              {id}: {change >= 0 ? '+' : ''}{change}
+                            </span>
+                          ))}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
               )}
             </div>
-
-            {gameResult && (
-              <div className={styles.resultBanner}>
-                <span className={styles.resultTitle}>
-                  {gameResult.winnerSeatId === userId
-                    ? t('game:youWon')
-                    : t('game:playerWon', { name: gameResult.winnerSeatId })}
-                </span>
-                {gameResult.chipChanges && (() => {
-                  const winnerGain = gameResult.chipChanges[gameResult.winnerSeatId];
-                  return (
-                    <>
-                      <span className={styles.resultPot}>
-                        {t('game:wonPot', { amount: winnerGain >= 0 ? winnerGain : gameResult.potAmount })}
-                      </span>
-                      <span className={styles.chipChanges}>
-                        {Object.entries(gameResult.chipChanges).map(([id, change]) => (
-                          <span key={id} className={change >= 0 ? styles.positive : styles.negative}>
-                            {id}: {change >= 0 ? '+' : ''}{change}
-                          </span>
-                        ))}
-                      </span>
-                    </>
-                  );
-                })()}
-              </div>
-            )}
           </div>
 
-          <div className={styles.bottomPanel}>
-            {isSettled ? (
-              <div className={styles.waitingArea}>
-                <div className={styles.waitingInfo}>
-                  {isHost ? t('game:hostStartHint') : t('game:waitingHostAction')}
-                </div>
-                {isHost && (
-                  <button className={styles.startBtn} onClick={handleStartGame}>{t('game:startNext')}</button>
-                )}
+          <div className={styles.cockpit}>
+            <section className={`${styles.cockpitCard} ${styles.heroZone} ${isMyTurn ? styles.heroActive : ''}`}>
+              <div className={styles.heroCards}>
+                {(self?.holeCards || []).map((c, idx) => (
+                  <div key={idx} className={idx === 0 ? styles.heroCardLeft : styles.heroCardRight}>
+                    <Card rank={c.rank} suit={c.suit} size="lg" />
+                  </div>
+                ))}
               </div>
-            ) : (
-              <ActionBar
-                gameState={isMyTurn ? gameState : null}
-                onAction={handleAction}
-                disabled={!isMyTurn}
-              />
-            )}
-            {!isSettled && (
+              <div className={styles.heroInfo}>
+                <div className={styles.heroNameRow}>
+                  <span className={`${styles.turnDot} ${isMyTurn ? styles.turnDotOn : ''}`} />
+                  <span className={styles.heroName}>{self?.seatId || userId}</span>
+                  {self?.folded && <span className={styles.foldedTag}>{t('common:folded')}</span>}
+                </div>
+                <div className={styles.heroChips}>${self?.chips ?? 0}</div>
+                {self?.roundContribution > 0 && (
+                  <div className={styles.heroBet}>{t('common:bet')}: ${self.roundContribution}</div>
+                )}
+                {self?.handRankDisplay && (
+                  <div className={styles.heroRank}>{self.handRankDisplay}</div>
+                )}
+                {self && <PlayerHUD playerId={self.seatId} isSelf={true} />}
+              </div>
+            </section>
+
+            <section className={`${styles.cockpitCard} ${styles.controlsZone}`}>
+              {isSettled ? (
+                <div className={styles.waitingArea}>
+                  <div className={styles.waitingInfo}>
+                    {isHost ? t('game:hostStartHint') : t('game:waitingHostAction')}
+                  </div>
+                  {isHost && (
+                    <button className={styles.startBtn} onClick={handleStartGame}>{t('game:startNext')}</button>
+                  )}
+                </div>
+              ) : (
+                <ActionBar
+                  gameState={isMyTurn ? gameState : null}
+                  onAction={handleAction}
+                  disabled={!isMyTurn}
+                />
+              )}
+            </section>
+
+            <section className={`${styles.cockpitCard} ${styles.advisorZone}`}>
               <HintPanel
                 hint={hint}
                 onRequestHint={handleRequestHint}
-                canRequest={true}
+                canRequest={!isSettled}
               />
-            )}
+            </section>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

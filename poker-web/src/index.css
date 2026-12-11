@@ -1,16 +1,62 @@
+:root {
+  --bg-canvas: #080b10;
+  --bg-ambient: radial-gradient(ellipse 68% 45% at 50% 0%, rgba(16, 78, 56, 0.34), transparent 72%), #080b10;
+  --surface-1: rgba(16, 22, 30, 0.84);
+  --surface-2: rgba(22, 30, 41, 0.9);
+  --surface-hover: rgba(30, 41, 56, 0.92);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  --gold: #e5c06e;
+  --gold-soft: rgba(229, 192, 110, 0.14);
+  --gold-border: rgba(229, 192, 110, 0.38);
+
+  --emerald: #2ebd85;
+  --emerald-dark: #1d8f63;
+  --emerald-soft: rgba(46, 189, 133, 0.15);
+  --emerald-border: rgba(46, 189, 133, 0.36);
+
+  --amber: #e2a74a;
+  --amber-soft: rgba(226, 167, 74, 0.16);
+  --crimson: #dc4c59;
+  --crimson-soft: rgba(220, 76, 89, 0.16);
+  --violet: #9d7bf2;
+  --violet-soft: rgba(157, 123, 242, 0.16);
+  --sky: #56a3f5;
+
+  --felt-center: #124836;
+  --felt-mid: #0c3527;
+  --felt-edge: #072018;
+  --rail-outer: #1a1f28;
+  --rail-inner: #0d1117;
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, monospace;
+}
+
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
 }
 
-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+html, body, #root {
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  background: #0f1923;
-  color: #ecf0f1;
 }
 
 button {
   font-family: inherit;
+}
+
+.tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
