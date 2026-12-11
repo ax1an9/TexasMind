@@ -1,5 +1,11 @@
 # Texas Hold'em Poker
 
+[![CI](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml/badge.svg)](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![React](https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB)
+[![License](https://img.shields.io/badge/License-MIT-2ebd85)](./LICENSE)
+
 [中文](./README_CN.md)
 
 A multiplayer Texas Hold'em poker game with an AI-powered opponent system. Features a Java Spring Boot backend, a LangChain ReAct AI agent in Python, a React frontend, and MongoDB for player profile persistence.

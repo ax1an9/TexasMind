@@ -1,5 +1,11 @@
 # 德州扑克多人在线游戏
 
+[![CI](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml/badge.svg)](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![React](https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB)
+[![License](https://img.shields.io/badge/License-MIT-2ebd85)](./LICENSE)
+
 [English](./README.md)
 
 一个支持 AI 对手的多人在线德州扑克游戏。采用 Java Spring Boot 后端、Python LangChain ReAct AI 代理、React 前端和 MongoDB 持久化玩家档案的三层架构。如果本项目对您有所帮助，欢迎点Star。
