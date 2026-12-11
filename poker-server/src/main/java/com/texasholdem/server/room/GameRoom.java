@@ -1,5 +1,6 @@
 package com.texasholdem.server.room;
 
+import com.texasholdem.ai.AgentDecision;
 import com.texasholdem.ai.BuiltinAgent;
 import com.texasholdem.ai.HintAdvisor;
 import com.texasholdem.ai.HintResult;
@@ -52,6 +53,7 @@ public class GameRoom {
     private String hostId;
     private Map<String, Integer> startingChipsThisHand = new HashMap<>();
     private Map<String, Integer> sessionStartingChips = new HashMap<>();
+    private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
     private ScheduledFuture<?> pendingTurnTask;
 
@@ -270,6 +272,7 @@ public class GameRoom {
             }
 
             lastPotAmount = 0;
+            aiDecisionsThisHand.clear();
             long seed = System.nanoTime();
             currentGameState = engine.startNewHand(gameConfig, seats, dealerPosition, seed, handNumber);
             status = RoomStatus.PLAYING;
@@ -303,6 +306,10 @@ public class GameRoom {
     }
 
     private void applyActionInternal(String userId, Action action) {
+        applyActionInternal(userId, action, null);
+    }
+
+    private void applyActionInternal(String userId, Action action, AgentDecision aiDecision) {
         if (currentGameState == null || status != RoomStatus.PLAYING) return;
 
         PlayerState current = currentGameState.getCurrentPlayer();
@@ -325,8 +332,21 @@ public class GameRoom {
             return;
         }
 
+        if (aiDecision != null) {
+            GameResultMessage.AiDecisionView view = new GameResultMessage.AiDecisionView();
+            view.setSeatId(userId);
+            view.setActionType(action.getType().name());
+            view.setAmount(action.getAmount());
+            view.setPhase(action.getPhase() != null ? action.getPhase().name() : currentGameState.getPhase().name());
+            view.setExecutionPath(aiDecision.getExecutionPath());
+            view.setConfidence(aiDecision.getConfidence());
+            view.setLatencyMs(aiDecision.getLatencyMs());
+            view.setReasoning(aiDecision.getReasoning());
+            aiDecisionsThisHand.add(view);
+        }
+
         if (replayRecorder != null) {
-            replayRecorder.onActionTaken(sessionId, handNumber, action, currentGameState.getPhase());
+            replayRecorder.onActionTaken(sessionId, handNumber, action, currentGameState.getPhase(), aiDecision);
         }
 
         if (currentGameState.getPhase() == GamePhase.SETTLED) {
@@ -509,6 +529,7 @@ public class GameRoom {
         result.setWinnerSeatId(winnerId);
         result.setPotAmount(lastPotAmount);
         result.setChipChanges(chipChanges);
+        result.setAiDecisions(new ArrayList<>(aiDecisionsThisHand));
         broadcastService.sendToRoom(roomId, result);
     }
 
@@ -554,8 +575,8 @@ public class GameRoom {
             final BuiltinAgent agent = selectAgent(conn);
             final String scopedGameId = roomId + ":" + seatId;
             pendingTurnTask = turnScheduler.schedule(() -> aiExecutor.submit(() -> {
-                Action aiAction = agent.decide(scopedGameId, stateSnapshot, current);
-                applyActionIfCurrent(expectedHand, seatId, aiAction);
+                AgentDecision decision = agent.decideWithMeta(scopedGameId, stateSnapshot, current);
+                applyActionIfCurrent(expectedHand, seatId, decision.getAction(), decision);
             }), AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
         } else {
             ActionRequiredMessage msg = new ActionRequiredMessage();
@@ -576,6 +597,10 @@ public class GameRoom {
     }
 
     private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action) {
+        applyActionIfCurrent(expectedHand, expectedSeatId, action, null);
+    }
+
+    private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
         lock.lock();
         try {
             if (status != RoomStatus.PLAYING || currentGameState == null || handNumber != expectedHand) {
@@ -585,7 +610,7 @@ public class GameRoom {
             if (current == null || !current.getSeatId().equals(expectedSeatId)) {
                 return;
             }
-            applyActionInternal(expectedSeatId, action);
+            applyActionInternal(expectedSeatId, action, aiDecision);
         } finally {
             lock.unlock();
         }

@@ -318,6 +318,45 @@
   text-align: right;
 }
 
+.aiThoughtCard {
+  background: var(--surface-1);
+  border: 1px solid rgba(157, 123, 242, 0.32);
+  border-radius: 12px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.aiThoughtHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.aiThoughtTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.aiThoughtMeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #c4b5fd;
+  background: var(--violet-soft);
+  border: 1px solid rgba(157, 123, 242, 0.35);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.aiThoughtBody {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .timeline {
   display: flex;
   flex-wrap: wrap;

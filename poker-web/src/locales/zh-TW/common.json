@@ -31,5 +31,7 @@
   "replaySelfView": "盲測視角（僅看本人）",
   "replayEmpty": "暫無牌局回放記錄，打完一手牌後即可在此複盤",
   "replaySessions": "歷史對局",
-  "replayHands": "手牌列表"
+  "replayHands": "手牌列表",
+  "aiReasoningTitle": "AI 決策推理",
+  "aiNoReasoning": "本地啟發式規則決策（無自然語言推理）"
 }

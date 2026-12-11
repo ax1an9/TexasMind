@@ -350,11 +350,36 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
             </section>
 
             <section className={`${styles.cockpitCard} ${styles.advisorZone}`}>
-              <HintPanel
-                hint={hint}
-                onRequestHint={handleRequestHint}
-                canRequest={!isSettled}
-              />
+              {isSettled && gameResult?.aiDecisions?.length > 0 ? (
+                <div className={styles.aiReview}>
+                  <div className={styles.aiReviewHeader}>
+                    <span>{t('common:aiReasoningTitle')}</span>
+                    <span className={styles.aiReviewCount}>{gameResult.aiDecisions.length}</span>
+                  </div>
+                  <div className={styles.aiReviewList}>
+                    {gameResult.aiDecisions.map((d, idx) => (
+                      <div key={idx} className={styles.aiReviewItem}>
+                        <div className={styles.aiReviewTop}>
+                          <span className={styles.aiReviewSeat}>{d.seatId}</span>
+                          <span className={styles.aiReviewAction}>
+                            [{d.phase}] {d.actionType}{d.amount > 0 ? ` $${d.amount}` : ''}
+                          </span>
+                          <span className={styles.aiPathBadge}>
+                            {d.executionPath || 'ai'}{d.latencyMs > 0 ? ` · ${d.latencyMs}ms` : ''}
+                          </span>
+                        </div>
+                        {d.reasoning && <div className={styles.aiReviewText}>{d.reasoning}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <HintPanel
+                  hint={hint}
+                  onRequestHint={handleRequestHint}
+                  canRequest={!isSettled}
+                />
+              )}
             </section>
           </div>
         </div>

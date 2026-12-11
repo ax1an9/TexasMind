@@ -10,4 +10,11 @@ public interface BuiltinAgent {
     default Action decide(String gameId, GameState state, PlayerState self) {
         return decide(state, self);
     }
+
+    default AgentDecision decideWithMeta(String gameId, GameState state, PlayerState self) {
+        long t0 = System.currentTimeMillis();
+        Action action = decide(gameId, state, self);
+        long elapsed = System.currentTimeMillis() - t0;
+        return AgentDecision.simple(action, elapsed);
+    }
 }

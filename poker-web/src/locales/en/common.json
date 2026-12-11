@@ -31,5 +31,7 @@
   "replaySelfView": "Self View (Hide Opponents)",
   "replayEmpty": "No hand replays yet. Complete a hand to review it here.",
   "replaySessions": "Sessions",
-  "replayHands": "Hands"
+  "replayHands": "Hands",
+  "aiReasoningTitle": "AI Decision Reasoning",
+  "aiNoReasoning": "Local heuristic rule decision (no LLM reasoning trace)"
 }

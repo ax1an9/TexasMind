@@ -1,5 +1,6 @@
 package com.texasholdem.server.replay;
 
+import com.texasholdem.ai.AgentDecision;
 import com.texasholdem.core.eval.HandEvaluator;
 import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.*;
@@ -70,6 +71,11 @@ public class ReplayRecorder {
     }
 
     public void onActionTaken(String sessionId, int handNumber, Action action, GamePhase fallbackPhase) {
+        onActionTaken(sessionId, handNumber, action, fallbackPhase, null);
+    }
+
+    public void onActionTaken(String sessionId, int handNumber, Action action, GamePhase fallbackPhase,
+                              AgentDecision aiMeta) {
         GameSessionRecord session = sessions.get(sessionId);
         if (session == null) return;
 
@@ -84,6 +90,12 @@ public class ReplayRecorder {
             ar.setAmount(action.getAmount());
             ar.setPhase(recordedPhase.name());
             ar.setTimestampMs(System.currentTimeMillis());
+            if (aiMeta != null) {
+                ar.setReasoning(aiMeta.getReasoning());
+                ar.setExecutionPath(aiMeta.getExecutionPath());
+                ar.setConfidence(aiMeta.getConfidence());
+                ar.setLatencyMs(aiMeta.getLatencyMs());
+            }
             hand.getActions().add(ar);
         }
     }

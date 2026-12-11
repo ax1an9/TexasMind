@@ -271,6 +271,24 @@ export default function Replay({ onBack }) {
                   <span className={styles.stepLabel}>{stepIndex}/{maxStep}</span>
                 </div>
 
+                {currentAction && (currentAction.reasoning || currentAction.executionPath) && (
+                  <div className={styles.aiThoughtCard}>
+                    <div className={styles.aiThoughtHead}>
+                      <span className={styles.aiThoughtTitle}>
+                        {t('common:aiReasoningTitle')} · {currentAction.seatId}
+                      </span>
+                      <span className={styles.aiThoughtMeta}>
+                        {currentAction.executionPath || 'ai'}
+                        {currentAction.confidence > 0 ? ` · ${Math.round(currentAction.confidence * 100)}%` : ''}
+                        {currentAction.latencyMs > 0 ? ` · ${currentAction.latencyMs}ms` : ''}
+                      </span>
+                    </div>
+                    <div className={styles.aiThoughtBody}>
+                      {currentAction.reasoning || t('common:aiNoReasoning')}
+                    </div>
+                  </div>
+                )}
+
                 <div className={styles.timeline}>
                   {actions.map((a, idx) => (
                     <button

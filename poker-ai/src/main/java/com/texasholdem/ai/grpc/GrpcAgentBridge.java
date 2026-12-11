@@ -1,5 +1,6 @@
 package com.texasholdem.ai.grpc;
 
+import com.texasholdem.ai.AgentDecision;
 import com.texasholdem.ai.BuiltinAgent;
 import com.texasholdem.core.model.*;
 import io.grpc.ManagedChannel;
@@ -37,13 +38,22 @@ public class GrpcAgentBridge implements BuiltinAgent {
 
     @Override
     public Action decide(String gameId, GameState state, PlayerState self) {
+        return decideWithMeta(gameId, state, self).getAction();
+    }
+
+    @Override
+    public AgentDecision decideWithMeta(String gameId, GameState state, PlayerState self) {
         String effectiveGameId = (gameId != null && !gameId.trim().isEmpty()) ? gameId : DEFAULT_GAME_ID;
+        long t0 = System.currentTimeMillis();
         try {
             PokerAgentOuterClass.DecisionRequest request =
                     ProtoAdapter.buildDecisionRequest(effectiveGameId, state, self, config.getTimeoutMs());
             PokerAgentGrpc.PokerAgentBlockingStub callStub =
                     baseStub.withDeadlineAfter(config.getTimeoutMs(), TimeUnit.MILLISECONDS);
             PokerAgentOuterClass.ActionResponse response = callStub.makeDecision(request);
+            long latency = response.getDecisionLatencyMs() > 0
+                    ? response.getDecisionLatencyMs()
+                    : (System.currentTimeMillis() - t0);
 
             log.info("[REACT] game={} seat={} -> {} {} (path={}, confidence={}, latency={}ms)",
                     effectiveGameId,
@@ -52,7 +62,7 @@ public class GrpcAgentBridge implements BuiltinAgent {
                     response.getAmount(),
                     response.getExecutionPath(),
                     response.getConfidence(),
-                    response.getDecisionLatencyMs());
+                    latency);
             if (!response.getReasoning().isEmpty()) {
                 log.info("[REACT] reasoning: {}", response.getReasoning());
             }
@@ -60,13 +70,18 @@ public class GrpcAgentBridge implements BuiltinAgent {
                 log.debug("[REACT] raw_output:\n{}", response.getRawOutput());
             }
 
-            return toAction(response, self.getSeatId());
+            Action action = toAction(response, self.getSeatId());
+            String path = response.getExecutionPath().isEmpty() ? "grpc" : response.getExecutionPath();
+            String reasoning = response.getReasoning().isEmpty() ? null : response.getReasoning();
+            return new AgentDecision(action, reasoning, path, response.getConfidence(), latency);
         } catch (StatusRuntimeException e) {
             log.warn("[REACT] gRPC call failed for game={}, using fallback: {}", effectiveGameId, e.getMessage());
-            return fallback(state, self);
+            return new AgentDecision(fallback(state, self), "gRPC unavailable; used local heuristic fallback.",
+                    "fallback", 0.0, System.currentTimeMillis() - t0);
         } catch (Exception e) {
             log.warn("[REACT] unexpected error for game={}, using fallback: {}", effectiveGameId, e.getMessage());
-            return fallback(state, self);
+            return new AgentDecision(fallback(state, self), "Unexpected error; used local heuristic fallback.",
+                    "fallback", 0.0, System.currentTimeMillis() - t0);
         }
     }
 
