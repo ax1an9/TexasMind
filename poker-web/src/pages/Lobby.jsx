@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWebSocket } from '../context/WebSocketContext';
 import CreateRoomModal from '../components/CreateRoomModal';
@@ -10,33 +10,58 @@ export default function Lobby({ onJoinRoom, onOpenProfile }) {
   const { send, subscribe, connected, userId } = useWebSocket();
   const [rooms, setRooms] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
+  const [joinError, setJoinError] = useState(null);
+  const pendingJoinRef = useRef(null);
 
   useEffect(() => {
     if (!connected) return;
+
+    const safeParse = (body) => {
+      try { return JSON.parse(body); } catch { return null; }
+    };
+
     const unsub1 = subscribe('/topic/lobby', (msg) => {
-      const data = JSON.parse(msg.body);
-      if (data.rooms) setRooms(data.rooms);
+      const data = safeParse(msg.body);
+      if (data?.rooms) setRooms(data.rooms);
     });
     const unsub2 = subscribe('/user/queue/room-created', (msg) => {
-      const data = JSON.parse(msg.body);
-      if (data.roomId) onJoinRoom(data.roomId, data.roomName || data.roomId, data);
+      const data = safeParse(msg.body);
+      if (data?.roomId) onJoinRoom(data.roomId, data.roomName || data.roomId, data);
     });
     const unsub3 = subscribe('/user/queue/room-list', (msg) => {
-      const data = JSON.parse(msg.body);
-      if (data.rooms) setRooms(data.rooms);
+      const data = safeParse(msg.body);
+      if (data?.rooms) setRooms(data.rooms);
     });
+    const unsub4 = subscribe('/user/queue/room-state', (msg) => {
+      const data = safeParse(msg.body);
+      if (data?.roomId && pendingJoinRef.current === data.roomId) {
+        pendingJoinRef.current = null;
+        setJoinError(null);
+        onJoinRoom(data.roomId, data.roomName || data.roomId, data);
+      }
+    });
+    const unsub5 = subscribe('/user/queue/error', (msg) => {
+      const data = safeParse(msg.body);
+      if (pendingJoinRef.current && data?.message) {
+        pendingJoinRef.current = null;
+        setJoinError(data.message);
+      }
+    });
+
     send('/app/lobby/rooms', {});
-    return () => { unsub1(); unsub2(); unsub3(); };
+    return () => { unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); };
   }, [connected, subscribe, onJoinRoom, send]);
 
   const handleCreate = (form) => {
+    setJoinError(null);
     send('/app/room/create', form);
     setShowCreate(false);
   };
 
-  const handleJoin = (roomId, roomName) => {
+  const handleJoin = (roomId) => {
+    setJoinError(null);
+    pendingJoinRef.current = roomId;
     send('/app/room/join', { roomId });
-    onJoinRoom(roomId, roomName || roomId);
   };
 
   const statusMap = {
@@ -66,30 +91,37 @@ export default function Lobby({ onJoinRoom, onOpenProfile }) {
           </button>
         </div>
 
+        {joinError && (
+          <div className={styles.empty} role="alert">{joinError}</div>
+        )}
+
         {rooms.length === 0 ? (
           <div className={styles.empty}>{t('lobby:noRooms')}</div>
         ) : (
           <div className={styles.roomList}>
-            {rooms.map(room => (
-              <div key={room.roomId} className={styles.roomCard}>
-                <div className={styles.roomInfo}>
-                  <span className={styles.roomName}>{room.name}</span>
-                  <span className={styles.roomMeta}>
-                    {room.currentPlayers}/{room.maxPlayers} {t('lobby:players')}
-                  </span>
-                  <span className={`${styles.status} ${styles[room.status.toLowerCase()]}`}>
-                    {statusMap[room.status] || t('lobby:statusClosed')}
-                  </span>
+            {rooms.map(room => {
+              const statusKey = (room.status || 'CLOSED').toLowerCase();
+              return (
+                <div key={room.roomId} className={styles.roomCard}>
+                  <div className={styles.roomInfo}>
+                    <span className={styles.roomName}>{room.name}</span>
+                    <span className={styles.roomMeta}>
+                      {room.currentPlayers}/{room.maxPlayers} {t('lobby:players')}
+                    </span>
+                    <span className={`${styles.status} ${styles[statusKey] || ''}`}>
+                      {statusMap[room.status] || t('lobby:statusClosed')}
+                    </span>
+                  </div>
+                  <button
+                    className={styles.joinBtn}
+                    onClick={() => handleJoin(room.roomId)}
+                    disabled={room.status !== 'WAITING' || room.currentPlayers >= room.maxPlayers}
+                  >
+                    {t('lobby:join')}
+                  </button>
                 </div>
-                <button
-                  className={styles.joinBtn}
-                  onClick={() => handleJoin(room.roomId, room.name)}
-                  disabled={room.status !== 'WAITING' || room.currentPlayers >= room.maxPlayers}
-                >
-                  {t('lobby:join')}
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

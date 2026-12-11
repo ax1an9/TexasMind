@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWebSocket } from './context/WebSocketContext';
 import Lobby from './pages/Lobby';
@@ -14,6 +14,15 @@ export default function App() {
   const [currentRoom, setCurrentRoom] = useState(null);
   const [initialRoomState, setInitialRoomState] = useState(null);
   const [viewingProfile, setViewingProfile] = useState(null);
+
+  const handleJoinRoom = useCallback((roomId, roomName, roomState) => {
+    setCurrentRoom({ roomId, roomName });
+    setInitialRoomState(roomState || null);
+  }, []);
+
+  const handleOpenProfile = useCallback((pid) => {
+    setViewingProfile(pid);
+  }, []);
 
   if (!connected) {
     return (
@@ -56,11 +65,10 @@ export default function App() {
     );
   }
 
-  return <Lobby
-    onJoinRoom={(roomId, roomName, roomData) => {
-      setCurrentRoom({ roomId, roomName });
-      setInitialRoomState(roomData || null);
-    }}
-    onOpenProfile={(playerId) => setViewingProfile(playerId)}
-  />;
+  return (
+    <Lobby
+      onJoinRoom={handleJoinRoom}
+      onOpenProfile={handleOpenProfile}
+    />
+  );
 }

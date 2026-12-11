@@ -3,8 +3,21 @@ from __future__ import annotations
 import json
 from collections import Counter
 
+from pydantic import BaseModel, Field
+
 from ..models import Card
 from .base import PokerTool
+
+
+class HandEvaluationInput(BaseModel):
+    hole_cards: list[dict] = Field(
+        default_factory=list,
+        description="Player hole cards, each as {'rank': 'ACE', 'suit': 'SPADES'}",
+    )
+    board: list[dict] = Field(
+        default_factory=list,
+        description="Community board cards, each as {'rank': 'KING', 'suit': 'HEARTS'}",
+    )
 
 _RANK_ORDER = {
     "TWO": 2,
@@ -31,6 +44,10 @@ class HandEvaluationTool(PokerTool):
     @property
     def description(self) -> str:
         return "Estimate hand strength (0.0-1.0) and coarse win-rate signal from hole cards and board cards."
+
+    @property
+    def args_schema(self) -> type[BaseModel]:
+        return HandEvaluationInput
 
     def run(self, **kwargs: object) -> str:
         hole_cards = [Card.model_validate(item) for item in kwargs.get("hole_cards", [])]

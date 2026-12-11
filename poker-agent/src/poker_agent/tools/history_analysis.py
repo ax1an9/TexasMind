@@ -2,7 +2,16 @@ from __future__ import annotations
 
 import json
 
+from pydantic import BaseModel, Field
+
 from .base import PokerTool
+
+
+class HistoryAnalysisInput(BaseModel):
+    history: list[dict] = Field(
+        default_factory=list,
+        description="Action history entries for the current hand.",
+    )
 
 
 class HistoryAnalysisTool(PokerTool):
@@ -13,6 +22,10 @@ class HistoryAnalysisTool(PokerTool):
     @property
     def description(self) -> str:
         return "Summarize the recent action history for the current hand."
+
+    @property
+    def args_schema(self) -> type[BaseModel]:
+        return HistoryAnalysisInput
 
     def run(self, **kwargs: object) -> str:
         history = kwargs.get("history", [])

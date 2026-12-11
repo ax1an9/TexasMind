@@ -64,3 +64,38 @@ def test_pot_odds_handles_negative_inputs_without_zero_division() -> None:
     tool = PotOddsTool()
     res = json.loads(tool.run(pot=-10, to_call=10))
     assert 0.0 <= res["required_equity"] <= 1.0
+
+
+def test_all_tools_expose_langchain_args_schema_and_invoke() -> None:
+    from poker_agent.tools.history_analysis import HistoryAnalysisTool
+    from poker_agent.tools.opponent_modeling import OpponentModelingTool
+
+    tools = [
+        HandEvaluationTool(),
+        PotOddsTool(),
+        OpponentModelingTool(),
+        HistoryAnalysisTool(),
+    ]
+    for tool in tools:
+        assert tool.args_schema is not None
+        lc_tool = tool.to_langchain_tool()
+        assert lc_tool.args_schema is tool.args_schema
+
+    odds_out = json.loads(PotOddsTool().to_langchain_tool().invoke({"pot": 100, "to_call": 50}))
+    assert odds_out["required_equity"] == 0.333
+
+    opp_empty = json.loads(OpponentModelingTool().to_langchain_tool().invoke({"history": []}))
+    assert opp_empty["summary"] == "unknown"
+
+    opp_filtered = json.loads(
+        OpponentModelingTool().to_langchain_tool().invoke(
+            {
+                "seat_id": "villain",
+                "history": [
+                    {"seat_id": "hero", "action_type": "FOLD"},
+                    {"seat_id": "villain", "action_type": "RAISE"},
+                ],
+            }
+        )
+    )
+    assert opp_filtered["summary"] == "aggressive"
