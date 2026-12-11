@@ -55,7 +55,7 @@ Run these non-interactive checks before finishing changes (report any skipped ch
   ```
 - **Python agent tests** (from `poker-agent/`, requires Python 3.11+ and `uv`):
   ```bash
-  cd poker-agent && uv run python scripts/generate_proto.py && uv run pytest -v
+  cd poker-agent && uv sync --extra dev && uv run python scripts/generate_proto.py && uv run pytest -v
   ```
 - **Frontend lint & build** (from `poker-web/`, requires Node 20+):
   ```bash

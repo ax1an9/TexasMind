@@ -34,4 +34,5 @@ class AgentRegistry:
         return len(self._active_games)
 
     async def decide(self, request: DecisionRequest) -> ActionResponse:
-        return await self._shared_agent.decide(request)
+        agent = self.get_or_create(request.game_id)
+        return await agent.decide(request)

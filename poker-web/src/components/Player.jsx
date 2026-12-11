@@ -3,7 +3,7 @@ import Card from './Card';
 import PlayerHUD from './PlayerHUD';
 import styles from './Player.module.css';
 
-export default function Player({ player, isCurrentPlayer, isSelf, showCards }) {
+export default function Player({ player, isCurrentPlayer, isSelf }) {
   const { t } = useTranslation(['common']);
 
   if (!player) return <div className={styles.empty} />;

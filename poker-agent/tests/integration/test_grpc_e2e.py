@@ -166,19 +166,11 @@ def _assert_memory(
     min_decisions: int = 1,
     min_snapshots: int = 1,
 ) -> None:
-    """Verify the agent's hand memory recorded decisions and snapshots."""
+    """Verify ADR-002 stateless invariant: shared agent does not accumulate cross-request memory."""
     hm = agent.memory.hand_memory
-    assert hm is not None, "hand_memory should be enabled"
-    assert len(hm.decisions) >= min_decisions, (
-        f"Expected >= {min_decisions} decisions, got {len(hm.decisions)}"
-    )
-    assert len(hm.snapshots) >= min_snapshots, (
-        f"Expected >= {min_snapshots} snapshots, got {len(hm.snapshots)}"
-    )
-    # Each decision string should contain the action type and amount
-    for dec in hm.decisions:
-        parts = dec.split(":")
-        assert len(parts) >= 2, f"Decision string malformed: {dec!r}"
+    assert hm is not None
+    assert len(hm.decisions) == 0, f"Expected stateless agent (0 decisions), got {len(hm.decisions)}"
+    assert len(hm.snapshots) == 0, f"Expected stateless agent (0 snapshots), got {len(hm.snapshots)}"
 
 
 # ── Default legal actions used across multiple tests ───────────────────
@@ -554,10 +546,9 @@ def test_classic_lifecycle() -> None:
             # Verify agent was created
             assert registry.active_count() == 1
 
-            # Verify memory was populated
+            # Verify stateless agent did not accumulate memory
             agent = registry.get_or_create(game_id)
-            _assert_memory(agent, min_decisions=1, min_snapshots=1)
-            assert len(agent.memory.hand_memory.decisions) == 1
+            _assert_memory(agent)
 
             # Phase 2: Remove the game (triggers memory save)
             registry.remove(game_id)

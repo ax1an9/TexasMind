@@ -19,7 +19,7 @@ function getInitialMode() {
   try {
     const saved = localStorage.getItem(VIEW_MODE_KEY);
     if (saved && MODES.includes(saved)) return saved;
-  } catch (_) {}
+  } catch { /* ignore storage errors */ }
   return 'standard';
 }
 
@@ -28,7 +28,7 @@ export default function HintPanel({ hint, onRequestHint, canRequest }) {
   const [viewMode, setViewMode] = useState(getInitialMode);
 
   useEffect(() => {
-    try { localStorage.setItem(VIEW_MODE_KEY, viewMode); } catch (_) {}
+    try { localStorage.setItem(VIEW_MODE_KEY, viewMode); } catch { /* ignore storage errors */ }
   }, [viewMode]);
 
   return (

@@ -9,7 +9,7 @@ import styles from './App.module.css';
 
 export default function App() {
   const { t } = useTranslation(['common']);
-  const { connected, connect, send, userId } = useWebSocket();
+  const { connected, connect, send } = useWebSocket();
   const [inputId, setInputId] = useState('');
   const [currentRoom, setCurrentRoom] = useState(null);
   const [initialRoomState, setInitialRoomState] = useState(null);

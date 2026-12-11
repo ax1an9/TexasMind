@@ -5,7 +5,7 @@ import re
 from ..models import ActionResponse, ActionType, LegalAction
 
 _FINAL_ANSWER_RE = re.compile(
-    r"\*{0,2}Final\s+Answer\*{0,2}\s*:\s*\*{0,2}([A-Z_]+)\*{0,2}(?:\s+\$?([\d,]+)(?:\.\d+)?)?",
+    r"\*{0,2}Final\s+Answer(?:\*{0,2}\s*:|:\s*\*{0,2})\s*\*{0,2}([A-Z_]+)\*{0,2}(?:\s+\$?([\d,]+)(?:\.\d+)?)?",
     re.IGNORECASE,
 )
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -22,15 +21,14 @@ from poker_agent.models import (
 )
 
 
-def _make_decision_request(game_id: str = "game-1") -> DecisionRequest:
-    """Build a minimal DecisionRequest for testing."""
+def _make_decision_request(game_id: str = "game-1", seat_id: str = "seat-1") -> DecisionRequest:
     return DecisionRequest(
         game_id=game_id,
         game_state=GameStateView(
             phase=GamePhase.PRE_FLOP,
             board=[],
             self=PlayerView(
-                seat_id="seat-1",
+                seat_id=seat_id,
                 chips=1000,
                 hole_cards=[
                     Card(rank=Rank.ACE, suit=Suit.SPADES),
@@ -51,157 +49,60 @@ def config() -> AgentConfig:
     return AgentConfig()
 
 
-def test_registry_creates_agent_per_game(config: AgentConfig) -> None:
-    """Different game_ids should get different agent instances."""
-    registry = AgentRegistry(config)
-
-    with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
-        mock_instance_1 = MagicMock()
-        mock_instance_2 = MagicMock()
-        mock_agent_cls.side_effect = [mock_instance_1, mock_instance_2]
-
-        agent_1 = registry.get_or_create("game-1")
-        agent_2 = registry.get_or_create("game-2")
-
-        assert agent_1 is mock_instance_1
-        assert agent_2 is mock_instance_2
-        assert agent_1 is not agent_2
-        assert mock_agent_cls.call_count == 2
-        assert registry.active_count() == 2
-
-
-def test_registry_reuses_existing_agent(config: AgentConfig) -> None:
-    """Repeated calls with the same game_id should return the same agent."""
-    registry = AgentRegistry(config)
-
+def test_registry_shares_single_stateless_agent(config: AgentConfig) -> None:
+    """ADR-002: Registry reuses a single stateless agent across games without disk I/O."""
     with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
         mock_instance = MagicMock()
         mock_agent_cls.return_value = mock_instance
 
-        agent_a = registry.get_or_create("game-1")
-        agent_b = registry.get_or_create("game-1")
+        registry = AgentRegistry(config)
+        agent_1 = registry.get_or_create("room_1:Bot_1")
+        agent_2 = registry.get_or_create("room_2:Bot_2")
 
-        assert agent_a is agent_b
+        assert agent_1 is mock_instance
+        assert agent_2 is mock_instance
         assert mock_agent_cls.call_count == 1
-        assert registry.active_count() == 1
+        assert registry.active_count() == 2
+        mock_instance.memory.load.assert_not_called()
 
 
-def test_registry_new_agent_calls_memory_load(config: AgentConfig) -> None:
-    """AgentRegistry should call memory.load() on newly created agents."""
-    registry = AgentRegistry(config)
-
+def test_registry_remove_tracks_active_games_without_disk_io(config: AgentConfig) -> None:
     with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
         mock_instance = MagicMock()
         mock_agent_cls.return_value = mock_instance
 
-        registry.get_or_create("game-1")
-
-        mock_instance.memory.load.assert_called_once()
-
-
-def test_registry_remove_game(config: AgentConfig) -> None:
-    """remove() should drop the agent; get_or_create should create a fresh one."""
-    registry = AgentRegistry(config)
-
-    with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
-        mock_first = MagicMock()
-        mock_second = MagicMock()
-        mock_agent_cls.side_effect = [mock_first, mock_second]
-
+        registry = AgentRegistry(config)
         registry.get_or_create("game-1")
         assert registry.active_count() == 1
 
         registry.remove("game-1")
         assert registry.active_count() == 0
+        mock_instance.memory.save.assert_not_called()
 
-        # Getting the same game_id again should create a brand-new agent.
-        agent_new = registry.get_or_create("game-1")
-        assert agent_new is mock_second
-        assert registry.active_count() == 1
-
-
-def test_registry_remove_nonexistent_is_noop(config: AgentConfig) -> None:
-    """Removing a game_id that does not exist should not raise."""
-    registry = AgentRegistry(config)
-    registry.remove("does-not-exist")  # should not raise
-    assert registry.active_count() == 0
+        # Removing nonexistent game_id is a no-op
+        registry.remove("does-not-exist")
+        assert registry.active_count() == 0
 
 
 @pytest.mark.asyncio
-async def test_registry_decide_uses_per_game_agent(config: AgentConfig) -> None:
-    """decide() should delegate to the per-game agent and return its response."""
-    registry = AgentRegistry(config)
-    expected = ActionResponse(action_type=ActionType.CALL, amount=0, reasoning="test")
-
-    with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
-        mock_agent = MagicMock()
-        mock_agent.decide = AsyncMock(return_value=expected)
-        mock_agent_cls.return_value = mock_agent
-
-        request = _make_decision_request("game-A")
-        result = await registry.decide(request)
-
-        assert result is expected
-        mock_agent.decide.assert_awaited_once_with(request)
-
-
-@pytest.mark.asyncio
-async def test_registry_decide_routes_to_correct_agent(config: AgentConfig) -> None:
-    """decide() should route to the correct per-game agent based on game_id."""
-    registry = AgentRegistry(config)
+async def test_registry_decide_delegates_requests_to_shared_agent(config: AgentConfig) -> None:
     response_a = ActionResponse(action_type=ActionType.CALL, amount=0, reasoning="a")
     response_b = ActionResponse(action_type=ActionType.FOLD, amount=0, reasoning="b")
 
     with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
-        mock_agent_a = MagicMock()
-        mock_agent_a.decide = AsyncMock(return_value=response_a)
-        mock_agent_b = MagicMock()
-        mock_agent_b.decide = AsyncMock(return_value=response_b)
-        mock_agent_cls.side_effect = [mock_agent_a, mock_agent_b]
+        mock_agent = MagicMock()
+        mock_agent.decide = AsyncMock(side_effect=[response_a, response_b])
+        mock_agent_cls.return_value = mock_agent
 
-        result_a = await registry.decide(_make_decision_request("game-A"))
-        result_b = await registry.decide(_make_decision_request("game-B"))
+        registry = AgentRegistry(config)
+        req_a = _make_decision_request("room_1:Bot_1", "Bot_1")
+        req_b = _make_decision_request("room_1:Bot_2", "Bot_2")
+
+        result_a = await registry.decide(req_a)
+        result_b = await registry.decide(req_b)
 
         assert result_a is response_a
         assert result_b is response_b
-        mock_agent_a.decide.assert_awaited()
-        mock_agent_b.decide.assert_awaited()
-
-
-def test_registry_cleanup_saves_memory(config: AgentConfig, tmp_path) -> None:
-    """remove() should call memory.save() on the agent before removing it."""
-    registry = AgentRegistry(config)
-
-    with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
-        mock_agent = MagicMock()
-        mock_agent_cls.return_value = mock_agent
-
-        registry.get_or_create("game-1")
-        registry.remove("game-1")
-
-        mock_agent.memory.save.assert_called_once()
-        assert registry.active_count() == 0
-
-
-def test_registry_cleanup_saves_memory_with_file_persistence(tmp_path) -> None:
-    """Integration-style test: AgentRegistry.remove() persists memory to disk via MemoryManager.save()."""
-    from poker_agent.config.schema import MemoryConfig
-
-    mem_config = MemoryConfig(persistence="file", file_path=str(tmp_path / "mem.json"))
-    cfg = AgentConfig(memory=mem_config)
-    registry = AgentRegistry(cfg)
-
-    with patch("poker_agent.grpc.registry.PokerReactAgent") as mock_agent_cls:
-        mock_agent = MagicMock()
-        # Use a real MemoryManager so save() actually writes to disk.
-        from poker_agent.memory.manager import MemoryManager
-
-        real_memory = MemoryManager(mem_config)
-        mock_agent.memory = real_memory
-        mock_agent_cls.return_value = mock_agent
-
-        registry.get_or_create("game-42")
-        registry.remove("game-42")
-
-        assert (tmp_path / "mem.json").exists(), "memory file should have been written"
-        assert registry.active_count() == 0
+        assert mock_agent.decide.await_count == 2
+        mock_agent.decide.assert_any_await(req_a)
+        mock_agent.decide.assert_any_await(req_b)

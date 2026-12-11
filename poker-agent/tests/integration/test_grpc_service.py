@@ -98,13 +98,12 @@ def test_grpc_service_make_decision_roundtrip() -> None:
             response = await stub.MakeDecision(_build_state())
             assert response.action_type in {pb2.CHECK, pb2.CALL}
 
-            # Verify the agent's memory was updated, proving model types were correct.
+            # Stateless inference (ADR-002): no per-hand mutable snapshots accumulated
+            assert response.execution_path == "heuristic"
             hand_memory = agent.memory.hand_memory
-            assert hand_memory is not None, "hand_memory should be enabled by default"
-            assert len(hand_memory.snapshots) == 1, f"expected 1 snapshot, got {len(hand_memory.snapshots)}"
-            assert len(hand_memory.decisions) == 1, f"expected 1 decision, got {len(hand_memory.decisions)}"
-            # The snapshot should encode the game state: "FLOP:150:50"
-            assert hand_memory.snapshots[0] == "FLOP:150:50"
+            assert hand_memory is not None
+            assert len(hand_memory.snapshots) == 0
+            assert len(hand_memory.decisions) == 0
         finally:
             await channel.close()
             await server.stop(0)
@@ -129,13 +128,12 @@ def test_grpc_service_with_action_history_and_side_pots() -> None:
             response = await stub.MakeDecision(_build_state_with_history_and_side_pots())
             assert response.action_type in {pb2.CHECK, pb2.RAISE}
 
-            # Verify memory was updated with the complex state
+            # Stateless inference (ADR-002): complex action_history & side_pots handled without leaking memory
+            assert response.execution_path == "heuristic"
             hand_memory = agent.memory.hand_memory
             assert hand_memory is not None
-            assert len(hand_memory.snapshots) == 1
-            assert len(hand_memory.decisions) == 1
-            # TURN phase, total_pot=500, current_bet=100
-            assert hand_memory.snapshots[0] == "TURN:500:100"
+            assert len(hand_memory.snapshots) == 0
+            assert len(hand_memory.decisions) == 0
         finally:
             await channel.close()
             await server.stop(0)
