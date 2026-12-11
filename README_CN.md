@@ -16,11 +16,24 @@ flowchart LR
 ```
 
 **三层架构：**
-- **前端** -- React 19 + Vite，通过 STOMP over WebSocket (SockJS) 通信
-- **后端** -- Spring Boot 2.7 + MongoDB，管理房间、编排游戏流程、执行规则、持久化玩家档案
-- **AI 代理** -- Python 3.11+，LangChain ReAct 代理，支持扑克工具和分层记忆
+- **前端** -- React 19 + Vite，采用 100vh 零滚动三段式竞技牌桌布局，通过 STOMP over WebSocket (SockJS) 与 REST API 通信
+- **后端** -- Spring Boot 2.7 + MongoDB + 本地回放文件卷，管理房间、轻量 Token 鉴权、编排游戏流程、执行规则、持久化玩家档案与牌局回放
+- **AI 代理** -- Python 3.11+，无状态 LangChain ReAct 代理（ADR-002），内置带 Pydantic `args_schema` 的扑克工具与超时启发式降级
 
 ## 核心功能
+
+### 轻量会话 Token 鉴权
+
+通过 `POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout` 签发随机会话 Token，同时保护 STOMP WebSocket 连接与 REST API（`/api/replays/*`）：
+- 防止在线昵称被其他客户端顶号或冒充；
+- 登录态保存在 `localStorage`，页面刷新自动续期恢复连接。
+
+### 牌局回放查看器
+
+每手牌结算后自动原子落盘到 `data/replays/{sessionId}/`（Docker 挂载 `replay-data:/app/data` 卷），通过大厅右上角「牌局回放」进入交互式复盘页：
+- 支持按历史对局与手牌号切换；
+- 支持上一步 / 自动播放 / 下一步 / 进度滑块与动作时间线跳转，公共牌按街自动翻出；
+- 支持 **上帝视角（全部明牌）** 与 **盲测视角（仅看本人底牌）** 一键切换。
 
 ### 玩家数据统计与档案系统
 
@@ -38,13 +51,12 @@ flowchart LR
 
 根据 VPIP/PFR 比率自动分类玩家风格（紧凶 TAG、松凶 LAG、岩石、跟注站等）。数据持久化在 MongoDB 中，每手牌结束后自动更新。
 
-### 游戏内提示系统
+### 游戏内提示系统与 100vh 三段式驾驶舱
 
-点击"获取提示"获得 AI 驱动的策略建议，支持三种查看模式：
-
-- **简洁模式** -- 图标 + 一句话建议
-- **标准模式** -- 建议动作 + 手牌强度/底池赔率进度条 + 推理说明
-- **详细模式** -- 完整因子分解（对子加成、同花加成、连牌加成、底池赔率计算）
+采用「上方深松林墨绿呢绒椭圆桌 + 底部固定三段策略驾驶舱」一屏零滚动布局：
+- **左段**：Hero 象牙白经典红黑双色底牌、筹码与内联 HUD；
+- **中段**：下注操作栏（弃牌 / 过牌·跟注 / 加注滑块与 `1/2 Pot`、`Pot`、`2x`、`Max` 快捷预设 / 全下）；
+- **右段**：常驻 AI 牌力提示面板（简洁 / 标准 / 详细 3 种模式），无需滚动即可实时查看手牌强度、底池赔率与因子分解。
 
 ### 玩家 HUD 与档案页面
 
@@ -79,14 +91,17 @@ flowchart LR
 
 ```
 texas/
-├── poker-core/          # 游戏引擎 -- 规则、牌型评估、卡牌/牌组模型
-├── poker-ai/            # AI 代理 -- 启发式代理 + gRPC 桥接
-├── poker-common/        # 共享协议消息和 protobuf 定义
-├── poker-server/        # Spring Boot WebSocket 服务器
+├── poker-core/          # 纯游戏引擎 -- 规则、边池守恒、牌型评估、不可变状态模型
+├── poker-ai/            # AI 代理 -- 共享牌力估算、启发式代理、提示顾问 + gRPC 桥接
+├── poker-common/        # 共享 WebSocket 协议 DTO 与唯一权威 poker_agent.proto
+├── poker-server/        # Spring Boot 服务器（STOMP + REST 鉴权/回放 + MongoDB）
 ├── poker-app/           # 独立 CLI 演示（第一阶段原型）
-├── poker-agent/         # Python LangChain ReAct AI 代理（gRPC 服务）
-├── poker-web/           # React + Vite 前端
-└── docs/                # API 文档、设计规范
+├── poker-agent/         # 无状态 Python LangChain ReAct AI 代理（gRPC 服务）
+├── poker-web/           # React + Vite 前端（大厅、牌桌、回放、档案）
+├── scripts/             # 架构边界校验（check_boundaries.py）与 Docker 联调探针（smoke_docker.sh）
+├── docs/                # API 文档、设计规范与架构决策记录（docs/adr/）
+├── AGENTS.md            # Agent 协作规约、模块边界与开发工作流
+└── Makefile             # 统一构建、测试、边界检查与 Docker 联调入口
 ```
 
 ### poker-core -- 游戏引擎
@@ -395,6 +410,25 @@ asyncio.run(check())
 5. 点击"准备" -> "开始"
 6. 观察 Bot 使用 Python Agent 做决策（查看后端日志）
 
+## 标准开发与验证命令（Makefile）
+
+项目所有测试、构建与联调入口均收束在根目录 [Makefile](Makefile) 中，并与 [.github/workflows/ci.yml](.github/workflows/ci.yml) 保持 100% 一致：
+
+```bash
+make help               # 查看全部标准命令
+make check              # 全量 CI 等价验证（边界检查 + Java + Python + Web）
+make check-boundaries   # 校验模块边界与单一 .proto 源
+make test-java          # mvn verify -B
+make test-python        # uv sync --extra dev + 生成 proto + pytest -v
+make install-web        # npm ci（首次安装前端依赖）
+make test-web           # npm run lint && npm run build
+make docker-up          # docker compose up -d --build
+make docker-smoke       # 四容器端到端探针（/health、:3000、gRPC Ping）
+make docker-down        # docker compose down
+```
+
+更多模块边界规约与架构决策请见 [AGENTS.md](AGENTS.md) 和 [docs/adr/README.md](docs/adr/README.md)。
+
 ## API 文档
 
 完整的 WebSocket API 参考请见 [docs/api/server-api.md](docs/api/server-api.md)。
@@ -403,26 +437,26 @@ asyncio.run(check())
 
 ### 近期 (P0)
 
-- [x] Docker Compose 部署
-- [x] GitHub Actions CI（Java 测试、Python 测试、前端 lint）
+- [x] Docker Compose 部署与健康检查（`/health` + `make docker-smoke`）
+- [x] GitHub Actions CI 与统一 `Makefile` 入口（边界检查、Java、Python、前端 lint & build）
 - [x] 前端国际化 (i18n)（zh-CN / zh-TW / en）
-- [x] 玩家数据统计与档案系统 (MongoDB)
-- [x] 游戏内提示系统（3 种查看模式）
-- [ ] 服务端游戏流程集成测试覆盖
-- [ ] `.env.example` 统一敏感配置管理
+- [x] 玩家数据统计与档案系统（MongoDB + 500 手精确滑动窗口）
+- [x] 游戏内提示系统（3 种查看模式 + 100vh 三段式驾驶舱常驻展示）
+- [x] 服务端核心流程单元测试（筹码守恒、min-raise、防底牌泄露、房间生命周期、鉴权与回放存储）
+- [x] `.env.example` 与统一单一 `.proto` 源治理
 
 ### 中期 (P1)
 
-- [ ] 用户认证 / 会话持久化
-- [ ] 游戏回放查看器（前端播放 `data/replays/`）
+- [x] 轻量会话 Token 鉴权与前端无感续期（STOMP + REST）
+- [x] 游戏回放查看器（REST API + 前端步进复盘 + 上帝/盲测双视角）
 - [ ] Agent 决策面板 -- 推理日志和胜率统计
 
 ### 长期 (P2)
 
 - [ ] 高级 Agent 策略 -- GTO 求解器、Monte Carlo 模拟
 - [ ] 多模型 A/B 对比 -- 量化不同 LLM 的牌桌表现
-- [ ] WebSocket 消息鉴权 / 反作弊
-- [ ] 多房间并发场景性能压测
+- [ ] 轻量 Actor 并发模型独立分支对比与多房间并发压测
+- [ ] 技术栈升级（JDK 17/21 + Spring Boot 3.x）
 
 ## 常见问题
 

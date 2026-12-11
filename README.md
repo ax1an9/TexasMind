@@ -17,11 +17,24 @@ flowchart LR
 
 **Three-tier architecture:**
 
-- **Frontend** -- React 19 + Vite, communicates via STOMP over WebSocket (SockJS)
-- **Backend** -- Spring Boot 2.7 + MongoDB, manages rooms, orchestrates game flow, enforces rules, persists player profiles
-- **AI Agent** -- Python 3.11+, LangChain ReAct agent with poker tools and layered memory
+- **Frontend** -- React 19 + Vite, 100vh zero-scroll widescreen 3-zone cockpit table, communicates via STOMP over WebSocket (SockJS) and REST APIs
+- **Backend** -- Spring Boot 2.7 + MongoDB + file-backed replay volume, manages rooms, lightweight token auth, game flow, rules enforcement, player profiles, and hand replays
+- **AI Agent** -- Python 3.11+, stateless LangChain ReAct agent (ADR-002) with explicit Pydantic `args_schema` poker tools and bounded-timeout heuristic fallback
 
 ## Key Features
+
+### Lightweight Session-Token Authentication
+
+Issues opaque session tokens via `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout`, securing both STOMP WebSocket handshakes and REST APIs (`/api/replays/*`):
+- Prevents online nickname spoofing and duplicate sessions;
+- Persists login state in `localStorage` for seamless browser reloads.
+
+### Hand Replay Viewer
+
+Completed hands are atomically saved to `data/replays/{sessionId}/` (persisted in Docker via the `replay-data:/app/data` volume) and reviewed directly from the Lobby "Replays" page:
+- Browse past sessions and individual hands;
+- Step backward/forward, play/pause, scrub timeline, and jump to any street action with progressive board reveals;
+- Toggle between **God View (all cards)** and **Self View (blind review)**.
 
 ### Player Stats & Profile System
 
@@ -39,13 +52,12 @@ Tracks 7 poker statistics per player across three time windows (all-time / recen
 
 Players are automatically classified into styles (TAG, LAG, Rock, Calling Station, etc.) based on VPIP/PFR ratios. Stats are persisted in MongoDB and updated after each hand.
 
-### In-Game Hint System
+### In-Game Hint System & 100vh 3-Zone Cockpit
 
-Click "Get Hint" to receive AI-powered suggestions with three view modes:
-
-- **Simple** -- icon + one plain sentence
-- **Standard** -- suggested action + hand strength / pot odds progress bars + reasoning
-- **Detailed** -- full factor breakdown (pair bonus, suited bonus, connector bonus, pot-odds math)
+Widescreen zero-scroll table layout combining a deep forest-emerald oval felt table on top with a docked 3-zone strategy cockpit below:
+- **Left Zone**: Hero ivory classic red/black hole cards, stack, and inline PlayerHUD;
+- **Center Zone**: Betting controls (Fold / Check-Call / Raise slider with `1/2 Pot`, `Pot`, `2x`, `Max` presets / All-In);
+- **Right Zone**: Always-visible AI Hand Advisor (Simple / Standard / Detailed modes) with hand strength, pot odds, and factor breakdown.
 
 ### PlayerHUD & Profile Page
 
@@ -80,14 +92,17 @@ In-game PlayerHUD showing real-time opponent stats (PFR, VPIP, hand count), Hint
 
 ```
 texas/
-├── poker-core/          # Game engine -- rules, hand evaluation, card/deck models
-├── poker-ai/            # AI agents -- heuristic agent + gRPC bridge
-├── poker-common/        # Shared protocol messages and protobuf definitions
-├── poker-server/        # Spring Boot WebSocket server
+├── poker-core/          # Pure game engine -- rules, chip-conserving pots, hand eval, immutable state
+├── poker-ai/            # AI agents -- shared strength estimator, heuristic agent, HintAdvisor, gRPC bridge
+├── poker-common/        # Shared WebSocket DTOs and the single authoritative poker_agent.proto
+├── poker-server/        # Spring Boot server (STOMP + REST auth/replay + MongoDB)
 ├── poker-app/           # Standalone CLI demo (Phase 1 prototype)
-├── poker-agent/         # Python LangChain ReAct AI agent (gRPC service)
-├── poker-web/           # React + Vite frontend
-└── docs/                # API docs, design specs
+├── poker-agent/         # Stateless Python LangChain ReAct AI agent (gRPC service)
+├── poker-web/           # React + Vite frontend (Lobby, Game, Replay, Profile)
+├── scripts/             # Architecture boundary checks (check_boundaries.py) & Docker smoke probe
+├── docs/                # API docs, design specs, and Architecture Decision Records (docs/adr/)
+├── AGENTS.md            # Agent collaboration guide, module boundaries, and dev workflow
+└── Makefile             # Standardized build, test, boundary check, and Docker targets
 ```
 
 ### poker-core
@@ -358,6 +373,25 @@ service PokerAgent {
 | Backend | 8080 | HTTP / WebSocket (STOMP) |
 | AI Agent | 9090 | gRPC |
 
+## Standard Development & Verification Commands (Makefile)
+
+All build, test, and smoke-check entrypoints are unified in [Makefile](Makefile) and shared directly with [.github/workflows/ci.yml](.github/workflows/ci.yml):
+
+```bash
+make help               # List all standard targets
+make check              # Full CI-equivalent verification (boundaries + Java + Python + Web)
+make check-boundaries   # Verify module boundaries & single .proto source
+make test-java          # mvn verify -B
+make test-python        # uv sync --extra dev + generate_proto.py + pytest -v
+make install-web        # npm ci (first-time frontend install)
+make test-web           # npm run lint && npm run build
+make docker-up          # docker compose up -d --build
+make docker-smoke       # Probe running stack (/health, :3000, gRPC Ping)
+make docker-down        # docker compose down
+```
+
+See [AGENTS.md](AGENTS.md) and [docs/adr/README.md](docs/adr/README.md) for module boundaries and architectural decisions.
+
 ## API Reference
 
 See [docs/api/server-api.md](docs/api/server-api.md) for the full WebSocket API reference.
@@ -366,26 +400,26 @@ See [docs/api/server-api.md](docs/api/server-api.md) for the full WebSocket API 
 
 ### Near-term (P0)
 
-- [x] Docker Compose deployment
-- [x] GitHub Actions CI (Java tests, Python tests, frontend lint)
+- [x] Docker Compose deployment & health checks (`/health` + `make docker-smoke`)
+- [x] GitHub Actions CI & unified `Makefile` entrypoints (boundaries, Java, Python, frontend lint & build)
 - [x] Frontend i18n (zh-CN / zh-TW / en)
-- [x] Player stats & profile system (MongoDB)
-- [x] In-game hint system (3 view modes)
-- [ ] Integration test coverage for server game flow
-- [ ] `.env.example` for sensitive configuration
+- [x] Player stats & profile system (MongoDB + accurate 500-hand ring-buffer window)
+- [x] In-game hint system (3 view modes docked in 100vh 3-zone cockpit)
+- [x] Core server unit tests (chip conservation, min-raise, hole-card privacy, room lifecycle, auth & replay store)
+- [x] `.env.example` & single-source `.proto` governance
 
 ### Mid-term (P1)
 
-- [ ] User authentication / session persistence
-- [ ] Game replay viewer (frontend playback of `data/replays/`)
+- [x] Lightweight session-token authentication & auto-restore (STOMP + REST)
+- [x] Game replay viewer (REST API + frontend step-by-step playback + God/Self view)
 - [ ] Agent decision dashboard -- reasoning logs and win-rate stats
 
 ### Long-term (P2)
 
 - [ ] Advanced agent strategies -- GTO solver, Monte Carlo simulation
 - [ ] Multi-model A/B testing -- compare LLM performance at the table
-- [ ] WebSocket message authentication / anti-cheat
-- [ ] Load testing for multi-room concurrent scenarios
+- [ ] Lightweight Actor concurrency comparison branch & multi-room load testing
+- [ ] Runtime upgrade (JDK 17/21 + Spring Boot 3.x)
 
 ## License
 
