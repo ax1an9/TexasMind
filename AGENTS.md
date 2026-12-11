@@ -47,30 +47,37 @@ poker-web ──(STOMP/JSON)──► poker-server ──► poker-ai ──► 
 - **Python tool schema**: Every `PokerTool` in `poker-agent` must define an explicit Pydantic `args_schema` for reliable LangChain tool calling.
 - **Clean VCS boundary**: Keep local dev notes, agent tooling directories (`.claude/`, `.gemini/`, `.venv/`, `node_modules/`, `data/`), and generated protobuf stubs ignored and out of commits.
 
+## AI Development Workflow
+
+Follow this fixed loop for all changes in this repository (use `Makefile` targets instead of writing ad-hoc test/probe scripts):
+
+1. **Read rules & ADRs first**: Check `AGENTS.md` boundaries and relevant files under `docs/adr/` before modifying architecture, concurrency, protocol contracts, or persistence.
+2. **Align on trade-offs before large refactors**: Present pros/cons and migration cost first; keep major architectural experiments (e.g., Actor concurrency rewrite) on separate comparison branches.
+3. **Fast per-module feedback while iterating**:
+   - Java changes: `make test-java`
+   - Python agent changes: `make test-python`
+   - Frontend changes: `make test-web` (run `make install-web` once if `node_modules` is missing)
+   - Proto / module boundary changes: `make check-boundaries`
+4. **Pre-delivery verification**:
+   - Standard changes: `make check` (runs boundaries + Java + Python + Frontend, identical to CI).
+   - Dockerfile, `docker-compose.yml`, port, or cross-service contract changes: `make docker-up && make docker-smoke`.
+5. **Clean commit**: Verify `git status` contains no local tooling or build artifacts, update ADRs in the same change if an architectural decision changed, and commit cleanly.
+
 ## Verification Commands
 
-Run these non-interactive checks before finishing changes (report any skipped checks if local toolchains are unavailable):
+All verification entrypoints are standardized in [Makefile](Makefile) and shared with [.github/workflows/ci.yml](.github/workflows/ci.yml):
 
-- **Java tests & build** (from repo root, requires JDK 8+ and Maven 3.8+):
-  ```bash
-  mvn verify -B
-  ```
-- **Python agent tests** (from `poker-agent/`, requires Python 3.11+ and `uv`):
-  ```bash
-  cd poker-agent && uv sync --extra dev && uv run python scripts/generate_proto.py && uv run pytest -v
-  ```
-- **Frontend lint & build** (from `poker-web/`, requires Node 20+):
-  ```bash
-  cd poker-web && npm ci && npm run lint && npm run build
-  ```
-- **Architecture & boundary check** (from repo root, requires `python3`):
-  ```bash
-  python3 scripts/check_boundaries.py
-  ```
-- **Full stack Docker deployment** (from repo root, requires running Docker daemon and `.env` if using external LLM):
-  ```bash
-  docker compose up --build
-  ```
+```bash
+make help               # List all standard targets
+make check              # Full CI-equivalent check (boundaries + Java + Python + Web)
+make check-boundaries   # Architecture & single .proto source check
+make test-java          # mvn verify -B
+make test-python        # uv sync --extra dev + generate_proto.py + pytest -v
+make test-web           # npm run lint && npm run build (run `make install-web` first if needed)
+make docker-up          # docker compose up -d --build
+make docker-smoke       # Run scripts/smoke_docker.sh (/health, :3000, gRPC Ping)
+make docker-down        # docker compose down
+```
 
 ## Architecture Decision Records (ADR)
 
