@@ -44,6 +44,8 @@ poker-web ──(STOMP/JSON)──► poker-server ──► poker-ai ──► 
 - **Hole-card privacy**: `GameStateProjection` must **never** expose non-viewer hole cards unless the hand genuinely reached showdown (`>= 2` non-folded players at `SHOWDOWN`/`SETTLED`).
 - **Action timeline accuracy**: Always serialize `action.getPhase()` (the phase when the action occurred), never overwrite it with the current `state.getPhase()`.
 - **Protobuf single source of truth**: Edit only `poker-common/src/main/proto/poker_agent.proto`. Generated Java/Python stubs are build artifacts and must not be hand-edited or committed.
+- **Python tool schema**: Every `PokerTool` in `poker-agent` must define an explicit Pydantic `args_schema` for reliable LangChain tool calling.
+- **Clean VCS boundary**: Keep local dev notes, agent tooling directories (`.claude/`, `.gemini/`, `.venv/`, `node_modules/`, `data/`), and generated protobuf stubs ignored and out of commits.
 
 ## Verification Commands
 
