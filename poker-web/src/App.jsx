@@ -4,16 +4,18 @@ import { useWebSocket } from './context/WebSocketContext';
 import Lobby from './pages/Lobby';
 import Game from './pages/Game';
 import Profile from './pages/Profile';
+import Replay from './pages/Replay';
 import LanguageSwitcher from './components/LanguageSwitcher';
 import styles from './App.module.css';
 
 export default function App() {
   const { t } = useTranslation(['common']);
-  const { connected, connect, send } = useWebSocket();
+  const { connected, connecting, authError, connect, send } = useWebSocket();
   const [inputId, setInputId] = useState('');
   const [currentRoom, setCurrentRoom] = useState(null);
   const [initialRoomState, setInitialRoomState] = useState(null);
   const [viewingProfile, setViewingProfile] = useState(null);
+  const [viewingReplays, setViewingReplays] = useState(false);
 
   const handleJoinRoom = useCallback((roomId, roomName, roomState) => {
     setCurrentRoom({ roomId, roomName });
@@ -22,6 +24,10 @@ export default function App() {
 
   const handleOpenProfile = useCallback((pid) => {
     setViewingProfile(pid);
+  }, []);
+
+  const handleOpenReplays = useCallback(() => {
+    setViewingReplays(true);
   }, []);
 
   if (!connected) {
@@ -36,10 +42,16 @@ export default function App() {
               value={inputId}
               onChange={e => setInputId(e.target.value)}
               placeholder={t('common:nicknamePlaceholder')}
+              disabled={connecting}
               autoFocus
             />
-            <button type="submit" className={styles.loginBtn}>{t('common:connect')}</button>
+            <button type="submit" className={styles.loginBtn} disabled={connecting}>
+              {connecting ? t('common:thinking') : t('common:connect')}
+            </button>
           </form>
+          {authError && (
+            <p role="alert" style={{ color: '#f87171', marginTop: 12, fontSize: 13 }}>{authError}</p>
+          )}
           <div className={styles.langRow}><LanguageSwitcher /></div>
         </div>
       </div>
@@ -48,6 +60,10 @@ export default function App() {
 
   if (viewingProfile) {
     return <Profile playerId={viewingProfile} onBack={() => setViewingProfile(null)} />;
+  }
+
+  if (viewingReplays) {
+    return <Replay onBack={() => setViewingReplays(false)} />;
   }
 
   if (currentRoom) {
@@ -69,6 +85,7 @@ export default function App() {
     <Lobby
       onJoinRoom={handleJoinRoom}
       onOpenProfile={handleOpenProfile}
+      onOpenReplays={handleOpenReplays}
     />
   );
 }

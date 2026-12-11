@@ -6,6 +6,11 @@ import java.util.Map;
 public class HandRecord {
     private int handNumber;
     private String dealerSeatId;
+    private int smallBlind;
+    private int bigBlind;
+    private Map<String, Integer> startingChips;
+    private Map<String, Integer> finalChips;
+    private Map<String, Integer> chipChanges;
     private Map<String, List<String>> holeCards;
     private List<String> board;
     private List<ActionRecord> actions;
@@ -19,6 +24,16 @@ public class HandRecord {
     public void setHandNumber(int handNumber) { this.handNumber = handNumber; }
     public String getDealerSeatId() { return dealerSeatId; }
     public void setDealerSeatId(String dealerSeatId) { this.dealerSeatId = dealerSeatId; }
+    public int getSmallBlind() { return smallBlind; }
+    public void setSmallBlind(int smallBlind) { this.smallBlind = smallBlind; }
+    public int getBigBlind() { return bigBlind; }
+    public void setBigBlind(int bigBlind) { this.bigBlind = bigBlind; }
+    public Map<String, Integer> getStartingChips() { return startingChips; }
+    public void setStartingChips(Map<String, Integer> startingChips) { this.startingChips = startingChips; }
+    public Map<String, Integer> getFinalChips() { return finalChips; }
+    public void setFinalChips(Map<String, Integer> finalChips) { this.finalChips = finalChips; }
+    public Map<String, Integer> getChipChanges() { return chipChanges; }
+    public void setChipChanges(Map<String, Integer> chipChanges) { this.chipChanges = chipChanges; }
     public Map<String, List<String>> getHoleCards() { return holeCards; }
     public void setHoleCards(Map<String, List<String>> holeCards) { this.holeCards = holeCards; }
     public List<String> getBoard() { return board; }

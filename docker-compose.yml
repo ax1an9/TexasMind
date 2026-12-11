@@ -26,6 +26,8 @@ services:
       dockerfile: poker-server/Dockerfile
     ports:
       - "8080:8080"
+    volumes:
+      - replay-data:/app/data
     depends_on:
       - mongo
       - agent
@@ -46,3 +48,4 @@ services:
 volumes:
   agent-data:
   mongo-data:
+  replay-data:

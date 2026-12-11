@@ -24,5 +24,12 @@
   "expand": "詳細 ▼",
   "collapse": "收起 ▲",
   "nicknamePlaceholder": "你的暱稱",
-  "loginSubtitle": "輸入暱稱加入遊戲"
+  "loginSubtitle": "輸入暱稱加入遊戲",
+  "logout": "登出",
+  "replays": "牌局回放",
+  "replayGodView": "上帝視角（全部明牌）",
+  "replaySelfView": "盲測視角（僅看本人）",
+  "replayEmpty": "暫無牌局回放記錄，打完一手牌後即可在此複盤",
+  "replaySessions": "歷史對局",
+  "replayHands": "手牌列表"
 }

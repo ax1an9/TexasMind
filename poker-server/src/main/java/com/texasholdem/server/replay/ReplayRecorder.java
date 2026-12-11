@@ -1,14 +1,19 @@
 package com.texasholdem.server.replay;
 
+import com.texasholdem.core.eval.HandEvaluator;
+import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.*;
 import com.texasholdem.server.session.PlayerConnection;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 @Component
 public class ReplayRecorder {
+    private static final HandEvaluator HAND_EVALUATOR = new HandEvaluator();
+
     private final Map<String, GameSessionRecord> sessions = new ConcurrentHashMap<>();
     private final ReplayStore replayStore;
 
@@ -18,6 +23,12 @@ public class ReplayRecorder {
 
     public void onHandStarted(String sessionId, String roomId, int handNumber,
                               GameState state, Map<String, PlayerConnection> connections) {
+        onHandStarted(sessionId, roomId, handNumber, state, connections, Collections.emptyMap(), 0, state.getBigBlind());
+    }
+
+    public void onHandStarted(String sessionId, String roomId, int handNumber,
+                              GameState state, Map<String, PlayerConnection> connections,
+                              Map<String, Integer> startingChips, int smallBlind, int bigBlind) {
         sessions.computeIfAbsent(sessionId, id -> {
             GameSessionRecord record = new GameSessionRecord();
             record.setSessionId(id);
@@ -39,12 +50,15 @@ public class ReplayRecorder {
         HandRecord hand = new HandRecord();
         hand.setHandNumber(handNumber);
         hand.setStartTime(java.time.Instant.now().toString());
+        hand.setSmallBlind(smallBlind);
+        hand.setBigBlind(bigBlind);
+        hand.setStartingChips(new LinkedHashMap<>(startingChips));
 
-        Map<String, List<String>> holeCards = new HashMap<>();
+        Map<String, List<String>> holeCards = new LinkedHashMap<>();
         for (PlayerState p : state.getPlayers()) {
             holeCards.put(p.getSeatId(), p.getHoleCards().stream()
                     .map(c -> c.getRank().getValue() + c.getSuit().name().substring(0, 1))
-                    .collect(java.util.stream.Collectors.toList()));
+                    .collect(Collectors.toList()));
         }
         hand.setHoleCards(holeCards);
 
@@ -86,21 +100,57 @@ public class ReplayRecorder {
 
             hand.setEndTime(java.time.Instant.now().toString());
             hand.setTotalPot(totalPot);
+            hand.setFinalChips(new LinkedHashMap<>(finalChips));
+
+            Map<String, Integer> chipChanges = new LinkedHashMap<>();
+            Map<String, Integer> starting = hand.getStartingChips() != null
+                    ? hand.getStartingChips() : Collections.emptyMap();
+            String bestWinner = null;
+            int bestGain = Integer.MIN_VALUE;
+            for (Map.Entry<String, Integer> entry : finalChips.entrySet()) {
+                int delta = entry.getValue() - starting.getOrDefault(entry.getKey(), entry.getValue());
+                chipChanges.put(entry.getKey(), delta);
+                if (delta > bestGain) {
+                    bestGain = delta;
+                    bestWinner = entry.getKey();
+                }
+            }
+            hand.setChipChanges(chipChanges);
+            hand.setWinnerSeatId(bestWinner);
+
+            if (bestWinner != null && state.getBoard().size() >= 5) {
+                for (PlayerState p : state.getPlayers()) {
+                    if (p.getSeatId().equals(bestWinner) && !p.isFolded() && p.getHoleCards().size() == 2) {
+                        List<Card> allCards = new ArrayList<>(state.getBoard());
+                        allCards.addAll(p.getHoleCards());
+                        try {
+                            HandValue value = HAND_EVALUATOR.evaluateBest(allCards);
+                            hand.setWinnerHandRank(value.getHandRank().name());
+                        } catch (Exception ignored) {
+                        }
+                        break;
+                    }
+                }
+            }
 
             hand.setBoard(state.getBoard().stream()
                     .map(c -> c.getRank().getValue() + c.getSuit().name().substring(0, 1))
-                    .collect(java.util.stream.Collectors.toList()));
+                    .collect(Collectors.toList()));
 
-            session.setFinalChips(finalChips);
+            session.setFinalChips(new LinkedHashMap<>(finalChips));
             session.setEndTime(java.time.Instant.now().toString());
         }
 
         replayStore.saveHand(sessionId, hand);
+        replayStore.saveSession(session);
     }
 
     public void onSessionEnded(String sessionId) {
         if (sessionId != null) {
-            sessions.remove(sessionId);
+            GameSessionRecord removed = sessions.remove(sessionId);
+            if (removed != null) {
+                replayStore.saveSession(removed);
+            }
         }
     }
 

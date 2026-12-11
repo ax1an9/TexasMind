@@ -5,9 +5,9 @@ import CreateRoomModal from '../components/CreateRoomModal';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import styles from './Lobby.module.css';
 
-export default function Lobby({ onJoinRoom, onOpenProfile }) {
+export default function Lobby({ onJoinRoom, onOpenProfile, onOpenReplays }) {
   const { t } = useTranslation(['lobby', 'common']);
-  const { send, subscribe, connected, userId } = useWebSocket();
+  const { send, subscribe, connected, userId, disconnect } = useWebSocket();
   const [rooms, setRooms] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
   const [joinError, setJoinError] = useState(null);
@@ -76,10 +76,18 @@ export default function Lobby({ onJoinRoom, onOpenProfile }) {
         <h1 className={styles.title}>Texas Hold'em</h1>
         <div className={styles.headerRight}>
           <LanguageSwitcher />
+          {onOpenReplays && (
+            <button className={styles.createBtn} onClick={onOpenReplays}>
+              {t('common:replays')}
+            </button>
+          )}
           <div className={styles.user} onClick={() => onOpenProfile && onOpenProfile(userId)} style={{ cursor: 'pointer' }}>
             <span className={styles.dot} />
             {userId}
           </div>
+          <button className={styles.joinBtn} onClick={disconnect}>
+            {t('common:logout')}
+          </button>
         </div>
       </header>
 

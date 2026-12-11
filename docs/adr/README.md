@@ -9,3 +9,4 @@ This directory records key architectural trade-offs and constraints for TexasMin
 | [ADR-003](ADR-003-stats-sliding-window.md) | Embedded Ring-Buffer Sliding Window for Player Stats | Accepted |
 | [ADR-004](ADR-004-core-rules-invariants.md) | Core Texas Hold'em Rules Invariants & Scope | Accepted |
 | [ADR-005](ADR-005-proto-single-source-and-docker-build.md) | Single-Source Protobuf & Container Build-Time Generation | Accepted |
+| [ADR-006](ADR-006-lightweight-auth-and-hand-replay.md) | Lightweight Session-Token Auth and File-Backed Hand Replay | Accepted |

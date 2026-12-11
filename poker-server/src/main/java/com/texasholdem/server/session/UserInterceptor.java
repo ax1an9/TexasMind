@@ -8,23 +8,31 @@ import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
 
-import java.util.UUID;
+import java.util.Optional;
 
 @Component
 public class UserInterceptor implements ChannelInterceptor {
+    private final AuthService authService;
+
+    public UserInterceptor(AuthService authService) {
+        this.authService = authService;
+    }
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
         StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
         if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
-            String userId = accessor.getFirstNativeHeader("userId");
-            if (userId == null || userId.trim().isEmpty()) {
-                userId = "guest_" + UUID.randomUUID().toString().substring(0, 8);
-            } else {
-                userId = userId.trim();
+            String token = accessor.getFirstNativeHeader("token");
+            if (token == null || token.trim().isEmpty()) {
+                token = accessor.getFirstNativeHeader("Authorization");
             }
-            final String resolvedUserId = userId;
-            accessor.setUser(() -> resolvedUserId);
+            Optional<String> resolved = authService.resolveUser(token);
+            if (!resolved.isPresent()) {
+                throw new IllegalArgumentException("Unauthorized WebSocket connection: valid token required");
+            }
+            final String userId = resolved.get();
+            authService.markOnline(userId);
+            accessor.setUser(() -> userId);
         }
         return message;
     }

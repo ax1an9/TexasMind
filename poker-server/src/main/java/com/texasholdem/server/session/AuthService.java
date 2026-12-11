@@ -1,0 +1,115 @@
+package com.texasholdem.server.session;
+
+import org.springframework.stereotype.Service;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+/**
+ * Lightweight session-token authentication service (no Spring Security overhead).
+ * Prevents nickname spoofing on both STOMP WebSocket and REST endpoints.
+ */
+@Service
+public class AuthService {
+    private static final Pattern VALID_NICKNAME = Pattern.compile("^[\\p{L}\\p{N}_\\- ]{1,24}$");
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final Map<String, String> tokenToUser = new ConcurrentHashMap<>();
+    private final Map<String, String> userToToken = new ConcurrentHashMap<>();
+    private final Set<String> onlineUsers = ConcurrentHashMap.newKeySet();
+
+    public AuthSession login(String rawNickname, String existingToken) {
+        if (rawNickname == null || rawNickname.trim().isEmpty()) {
+            throw new IllegalArgumentException("Nickname is required");
+        }
+        String nickname = rawNickname.trim();
+        if (!VALID_NICKNAME.matcher(nickname).matches()) {
+            throw new IllegalArgumentException("Nickname must be 1-24 letters, digits, spaces, '_' or '-'");
+        }
+
+        // Reuse existing valid session for the same user (e.g., page refresh)
+        if (existingToken != null && !existingToken.trim().isEmpty()) {
+            String owner = tokenToUser.get(existingToken.trim());
+            if (nickname.equals(owner)) {
+                return new AuthSession(nickname, existingToken.trim());
+            }
+        }
+
+        synchronized (this) {
+            if (onlineUsers.contains(nickname)) {
+                throw new IllegalStateException("Nickname is currently online in another session");
+            }
+            // Invalidate any stale offline token for this nickname
+            String previousToken = userToToken.remove(nickname);
+            if (previousToken != null) {
+                tokenToUser.remove(previousToken);
+            }
+            String token = generateToken();
+            tokenToUser.put(token, nickname);
+            userToToken.put(nickname, token);
+            return new AuthSession(nickname, token);
+        }
+    }
+
+    public Optional<String> resolveUser(String token) {
+        if (token == null || token.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        String normalized = token.trim();
+        if (normalized.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            normalized = normalized.substring(7).trim();
+        }
+        return Optional.ofNullable(tokenToUser.get(normalized));
+    }
+
+    public void markOnline(String userId) {
+        if (userId != null) {
+            onlineUsers.add(userId);
+        }
+    }
+
+    public void markOffline(String userId) {
+        if (userId != null) {
+            onlineUsers.remove(userId);
+        }
+    }
+
+    public void logout(String token) {
+        if (token == null || token.trim().isEmpty()) return;
+        String normalized = token.trim();
+        if (normalized.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            normalized = normalized.substring(7).trim();
+        }
+        synchronized (this) {
+            String userId = tokenToUser.remove(normalized);
+            if (userId != null) {
+                userToToken.remove(userId, normalized);
+                onlineUsers.remove(userId);
+            }
+        }
+    }
+
+    private String generateToken() {
+        byte[] bytes = new byte[24];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    public static final class AuthSession {
+        private final String userId;
+        private final String token;
+
+        public AuthSession(String userId, String token) {
+            this.userId = userId;
+            this.token = token;
+        }
+
+        public String getUserId() { return userId; }
+        public String getToken() { return token; }
+    }
+}

@@ -24,5 +24,12 @@
   "expand": "Details ▼",
   "collapse": "Hide ▲",
   "nicknamePlaceholder": "Your nickname",
-  "loginSubtitle": "Enter nickname to join"
+  "loginSubtitle": "Enter nickname to join",
+  "logout": "Logout",
+  "replays": "Replays",
+  "replayGodView": "God View (All Cards)",
+  "replaySelfView": "Self View (Hide Opponents)",
+  "replayEmpty": "No hand replays yet. Complete a hand to review it here.",
+  "replaySessions": "Sessions",
+  "replayHands": "Hands"
 }

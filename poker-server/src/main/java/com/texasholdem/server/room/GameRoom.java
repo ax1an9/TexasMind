@@ -276,7 +276,8 @@ public class GameRoom {
 
             if (replayRecorder != null) {
                 replayRecorder.onHandStarted(sessionId, roomId, handNumber, currentGameState,
-                        new LinkedHashMap<>(connections));
+                        new LinkedHashMap<>(connections), new LinkedHashMap<>(startingChipsThisHand),
+                        gameConfig.getSmallBlind(), gameConfig.getBigBlind());
             }
 
             if (currentGameState.getPhase() == GamePhase.SETTLED) {

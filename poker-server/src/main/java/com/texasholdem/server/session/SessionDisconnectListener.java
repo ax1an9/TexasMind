@@ -18,10 +18,13 @@ public class SessionDisconnectListener {
 
     private final RoomManager roomManager;
     private final BroadcastService broadcastService;
+    private final AuthService authService;
 
-    public SessionDisconnectListener(RoomManager roomManager, BroadcastService broadcastService) {
+    public SessionDisconnectListener(RoomManager roomManager, BroadcastService broadcastService,
+                                     AuthService authService) {
         this.roomManager = roomManager;
         this.broadcastService = broadcastService;
+        this.authService = authService;
     }
 
     @EventListener
@@ -31,6 +34,7 @@ public class SessionDisconnectListener {
             return;
         }
         String userId = user.getName();
+        authService.markOffline(userId);
         String roomId = roomManager.getUserRoomId(userId);
         if (roomId == null) {
             return;
