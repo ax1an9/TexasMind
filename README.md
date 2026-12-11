@@ -76,23 +76,27 @@ Three locales supported via `i18next`: Simplified Chinese (`zh-CN`), Traditional
 
 ## Gameplay
 
-### 1. Enter Game Room
+### 1. Game Lobby
 
-![Enter Game Room](static/game-room.png)
+![Game Lobby](static/lobby.png)
 
-### 2. Playing
+### 2. Widescreen Table & Live AI Advisor
 
-![Playing](static/gaming.png)
+![Widescreen Table & Live AI Advisor](static/room.png)
 
-### 3. Stats & Analysis
+100vh zero-scroll widescreen 3-zone cockpit: deep forest-emerald felt oval table on top, with Hero hand & HUD on the left, betting controls & quick presets in the center, and always-visible AI Hand Advisor on the right.
 
-![Stats & Analysis](static/gaming-analysis&profile.png)
+### 3. Hand Replay Viewer
 
-In-game PlayerHUD showing real-time opponent stats (PFR, VPIP, hand count), HintPanel with hand strength analysis and suggested action, and the Profile page with color-coded stat cards and player style classification.
+![Hand Replay Viewer](static/replay.png)
 
-### 4. Game Over
+Step-by-step hand playback across past sessions with street-by-street board reveals, timeline scrubbing, and God View / Self View toggles.
 
-![Game Over](static/game-end.png)
+### 4. Player Profile & Analytics
+
+![Player Profile & Analytics](static/profile.png)
+
+Tracks 7 core poker statistics and player style classification across All Time, Last 500 Hands, and Current Session windows.
 
 ## Project Structure
 
