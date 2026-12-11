@@ -279,13 +279,6 @@ docker compose down
 docker compose down -v
 ```
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LLM_PROVIDER` | `openai` | LLM provider (`openai` / `anthropic` / `ollama` / `custom`) |
-| `LLM_MODEL` | `mimo-v2.5-pro` | Model name |
-| `LLM_API_KEY` | *(empty)* | API key |
-| `LLM_BASE_URL` | `https://token-plan-cn.xiaomimimo.com/v1` | API base URL |
-
 ### One-Click Start Script
 
 ```bash

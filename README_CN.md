@@ -283,13 +283,6 @@ docker compose down
 docker compose down -v
 ```
 
-| 环境变量 | 默认值 | 说明 |
-|----------|--------|------|
-| `LLM_PROVIDER` | `openai` | LLM 提供商（`openai` / `anthropic` / `ollama` / `custom`） |
-| `LLM_MODEL` | `mimo-v2.5-pro` | 模型名称 |
-| `LLM_API_KEY` | *(空)* | API 密钥 |
-| `LLM_BASE_URL` | `https://token-plan-cn.xiaomimimo.com/v1` | API 基础 URL |
-
 ### 一键启动脚本
 
 保存为 `start.sh`：
