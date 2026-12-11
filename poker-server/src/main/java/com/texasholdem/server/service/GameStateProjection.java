@@ -29,7 +29,7 @@ public class GameStateProjection {
     }
 
     public static GameStateMessage toPlayerView(String roomId, GameState state, String viewerId,
-                                                  Map<String, String> agentTypeMap) {
+                                                Map<String, String> agentTypeMap) {
         GameStateMessage msg = new GameStateMessage();
         msg.setGameId(roomId + "_" + state.getHandNumber());
         msg.setRoomId(roomId);
@@ -43,8 +43,11 @@ public class GameStateProjection {
                 .map(c -> new CardView(c.getRank().name(), c.getSuit().name()))
                 .collect(Collectors.toList()));
 
-        boolean showAllCards = state.getPhase() == GamePhase.SETTLED || state.getPhase() == GamePhase.SHOWDOWN;
-        boolean showHandRank = showAllCards && state.getBoard().size() >= 5;
+        // Only reveal opponents' hole cards when the hand genuinely reached showdown (>= 2 non-folded players)
+        long nonFoldedCount = state.getPlayers().stream().filter(p -> !p.isFolded()).count();
+        boolean isShowdownReveal = (state.getPhase() == GamePhase.SETTLED || state.getPhase() == GamePhase.SHOWDOWN)
+                && nonFoldedCount >= 2;
+        boolean showHandRank = isShowdownReveal && state.getBoard().size() >= 5;
 
         List<PlayerView> playerViews = new ArrayList<>();
         for (PlayerState p : state.getPlayers()) {
@@ -56,13 +59,13 @@ public class GameStateProjection {
             pv.setRoundContribution(p.getRoundContribution());
             pv.setTotalContribution(p.getTotalContribution());
 
-            if (showAllCards || p.getSeatId().equals(viewerId)) {
+            boolean revealHoleCards = p.getSeatId().equals(viewerId) || (isShowdownReveal && !p.isFolded());
+            if (revealHoleCards) {
                 pv.setHoleCards(p.getHoleCards().stream()
                         .map(c -> new CardView(c.getRank().name(), c.getSuit().name()))
                         .collect(Collectors.toList()));
             }
 
-            // Show hand rank at showdown for non-folded players
             if (showHandRank && !p.isFolded() && p.getHoleCards().size() == 2) {
                 List<Card> allCards = new ArrayList<>(state.getBoard());
                 allCards.addAll(p.getHoleCards());
@@ -70,7 +73,8 @@ public class GameStateProjection {
                     HandValue value = HAND_EVALUATOR.evaluateBest(allCards);
                     pv.setHandRank(value.getHandRank().name());
                     pv.setHandRankDisplay(RANK_DISPLAY.getOrDefault(value.getHandRank(), value.getHandRank().name()));
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
 
             if (agentTypeMap != null && agentTypeMap.containsKey(p.getSeatId())) {
@@ -93,8 +97,11 @@ public class GameStateProjection {
         msg.setPot(potView);
 
         msg.setActionHistory(state.getActionHistory().stream()
-                .map(a -> new ActionView(a.getPlayerId(), a.getType().name(),
-                        a.getAmount(), state.getPhase().name()))
+                .map(a -> new ActionView(
+                        a.getPlayerId(),
+                        a.getType().name(),
+                        a.getAmount(),
+                        a.getPhase() != null ? a.getPhase().name() : state.getPhase().name()))
                 .collect(Collectors.toList()));
 
         return msg;

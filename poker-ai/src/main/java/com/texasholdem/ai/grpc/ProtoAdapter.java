@@ -12,11 +12,9 @@ import java.util.List;
  */
 public final class ProtoAdapter {
 
-    private static final int BIG_BLIND = 10;
+    private static final int DEFAULT_BIG_BLIND = 10;
 
     private ProtoAdapter() {}
-
-    // --- Enum conversions ---
 
     public static PokerAgentOuterClass.Rank toProto(Rank rank) {
         switch (rank) {
@@ -76,16 +74,12 @@ public final class ProtoAdapter {
         }
     }
 
-    // --- Card conversion ---
-
     public static PokerAgentOuterClass.Card toProto(Card card) {
         return PokerAgentOuterClass.Card.newBuilder()
                 .setRank(toProto(card.getRank()))
                 .setSuit(toProto(card.getSuit()))
                 .build();
     }
-
-    // --- Player conversions ---
 
     public static PokerAgentOuterClass.PlayerView toProto(PlayerState player, List<Card> holeCards) {
         PokerAgentOuterClass.PlayerView.Builder builder =
@@ -113,8 +107,6 @@ public final class ProtoAdapter {
                 .build();
     }
 
-    // --- Pot conversions ---
-
     public static PokerAgentOuterClass.PotSlice toProto(PotSlice slice) {
         PokerAgentOuterClass.PotSlice.Builder builder =
                 PokerAgentOuterClass.PotSlice.newBuilder()
@@ -140,8 +132,6 @@ public final class ProtoAdapter {
         return builder.build();
     }
 
-    // --- Action entry conversion ---
-
     public static PokerAgentOuterClass.ActionEntry toActionEntryProto(Action action, GamePhase phase) {
         return PokerAgentOuterClass.ActionEntry.newBuilder()
                 .setSeatId(action.getPlayerId())
@@ -150,8 +140,6 @@ public final class ProtoAdapter {
                 .setPhase(toProto(phase))
                 .build();
     }
-
-    // --- Legal action conversion ---
 
     public static PokerAgentOuterClass.LegalAction toProto(ActionType type, boolean available,
                                                             int minAmount, int maxAmount) {
@@ -163,67 +151,73 @@ public final class ProtoAdapter {
                 .build();
     }
 
-    // --- Main method: build DecisionRequest ---
+    public static PokerAgentOuterClass.DecisionRequest buildDecisionRequest(String gameId,
+                                                                            GameState state,
+                                                                            PlayerState self) {
+        return buildDecisionRequest(gameId, state, self, 0);
+    }
 
     public static PokerAgentOuterClass.DecisionRequest buildDecisionRequest(String gameId,
-                                                                             GameState state,
-                                                                             PlayerState self) {
-        // Build GameStateView
+                                                                            GameState state,
+                                                                            PlayerState self,
+                                                                            int maxThinkTimeMs) {
         PokerAgentOuterClass.GameStateView.Builder stateBuilder =
                 PokerAgentOuterClass.GameStateView.newBuilder()
                         .setPhase(toProto(state.getPhase()))
                         .setDealerPosition(state.getDealerPosition())
                         .setCurrentBet(state.getCurrentBet());
 
-        // Board cards
         for (Card card : state.getBoard()) {
             stateBuilder.addBoard(toProto(card));
         }
 
-        // Self (with hole cards)
         stateBuilder.setSelf(toProto(self, self.getHoleCards()));
 
-        // Opponents (without hole cards)
         for (PlayerState player : state.getPlayers()) {
             if (!player.getSeatId().equals(self.getSeatId())) {
                 stateBuilder.addOpponents(toSummaryProto(player));
             }
         }
 
-        // Pot info
         if (state.getPot() != null) {
             stateBuilder.setPot(toProto(state.getPot()));
         }
 
-        // Action history
         for (Action action : state.getActionHistory()) {
-            stateBuilder.addActionHistory(toActionEntryProto(action, state.getPhase()));
+            GamePhase actionPhase = action.getPhase() != null ? action.getPhase() : state.getPhase();
+            stateBuilder.addActionHistory(toActionEntryProto(action, actionPhase));
         }
 
-        // Build DecisionRequest
         PokerAgentOuterClass.DecisionRequest.Builder reqBuilder =
                 PokerAgentOuterClass.DecisionRequest.newBuilder()
                         .setGameId(gameId)
                         .setGameState(stateBuilder.build());
 
-        // Legal actions
         for (PokerAgentOuterClass.LegalAction legalAction : determineLegalActions(state, self)) {
             reqBuilder.addLegalActions(legalAction);
+        }
+
+        if (maxThinkTimeMs > 0) {
+            long now = System.currentTimeMillis();
+            reqBuilder.setTiming(PokerAgentOuterClass.TimingInfo.newBuilder()
+                    .setMaxThinkTimeMs(maxThinkTimeMs)
+                    .setDecisionDeadlineMs(now + maxThinkTimeMs)
+                    .build());
         }
 
         return reqBuilder.build();
     }
 
-    // --- Legal action determination ---
-
     static List<PokerAgentOuterClass.LegalAction> determineLegalActions(GameState state,
-                                                                         PlayerState self) {
+                                                                        PlayerState self) {
         List<PokerAgentOuterClass.LegalAction> actions =
                 new ArrayList<PokerAgentOuterClass.LegalAction>();
 
         int currentBet = state.getCurrentBet();
-        int toCall = currentBet - self.getRoundContribution();
+        int toCall = Math.max(0, currentBet - self.getRoundContribution());
         int chips = self.getChips();
+        int bigBlind = state.getBigBlind() > 0 ? state.getBigBlind() : DEFAULT_BIG_BLIND;
+        int maxRoundTarget = self.getRoundContribution() + chips;
 
         // FOLD: available if there is something to call
         actions.add(toProto(ActionType.FOLD, toCall > 0, 0, 0));
@@ -241,15 +235,17 @@ public final class ProtoAdapter {
 
         // BET: available if no current bet and player has chips
         if (currentBet == 0 && chips > 0) {
-            actions.add(toProto(ActionType.BET, true, BIG_BLIND, chips));
+            int minBet = Math.min(bigBlind, chips);
+            actions.add(toProto(ActionType.BET, true, minBet, chips));
         } else {
             actions.add(toProto(ActionType.BET, false, 0, 0));
         }
 
         // RAISE: available if current bet > 0 and player has more chips than toCall
         if (currentBet > 0 && chips > toCall) {
-            int minRaise = currentBet * 2;
-            actions.add(toProto(ActionType.RAISE, true, minRaise, chips));
+            int minIncrement = Math.max(1, state.getMinRaiseIncrement());
+            int minRaiseTarget = Math.min(currentBet + minIncrement, maxRoundTarget);
+            actions.add(toProto(ActionType.RAISE, true, minRaiseTarget, maxRoundTarget));
         } else {
             actions.add(toProto(ActionType.RAISE, false, 0, 0));
         }

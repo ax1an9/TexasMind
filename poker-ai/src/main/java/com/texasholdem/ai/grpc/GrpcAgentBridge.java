@@ -1,7 +1,6 @@
 package com.texasholdem.ai.grpc;
 
 import com.texasholdem.ai.BuiltinAgent;
-import com.texasholdem.ai.SimpleHoldemAgent;
 import com.texasholdem.core.model.*;
 import io.grpc.ManagedChannel;
 import io.grpc.StatusRuntimeException;
@@ -33,14 +32,21 @@ public class GrpcAgentBridge implements BuiltinAgent {
 
     @Override
     public Action decide(GameState state, PlayerState self) {
+        return decide(DEFAULT_GAME_ID, state, self);
+    }
+
+    @Override
+    public Action decide(String gameId, GameState state, PlayerState self) {
+        String effectiveGameId = (gameId != null && !gameId.trim().isEmpty()) ? gameId : DEFAULT_GAME_ID;
         try {
             PokerAgentOuterClass.DecisionRequest request =
-                    ProtoAdapter.buildDecisionRequest(DEFAULT_GAME_ID, state, self);
+                    ProtoAdapter.buildDecisionRequest(effectiveGameId, state, self, config.getTimeoutMs());
             PokerAgentGrpc.PokerAgentBlockingStub callStub =
                     baseStub.withDeadlineAfter(config.getTimeoutMs(), TimeUnit.MILLISECONDS);
             PokerAgentOuterClass.ActionResponse response = callStub.makeDecision(request);
 
-            log.info("[REACT] seat={} -> {} {} (path={}, confidence={}, latency={}ms)",
+            log.info("[REACT] game={} seat={} -> {} {} (path={}, confidence={}, latency={}ms)",
+                    effectiveGameId,
                     self.getSeatId(),
                     response.getActionType(),
                     response.getAmount(),
@@ -56,10 +62,10 @@ public class GrpcAgentBridge implements BuiltinAgent {
 
             return toAction(response, self.getSeatId());
         } catch (StatusRuntimeException e) {
-            log.warn("[REACT] gRPC call failed, using fallback: {}", e.getMessage());
+            log.warn("[REACT] gRPC call failed for game={}, using fallback: {}", effectiveGameId, e.getMessage());
             return fallback(state, self);
         } catch (Exception e) {
-            log.warn("[REACT] unexpected error, using fallback: {}", e.getMessage());
+            log.warn("[REACT] unexpected error for game={}, using fallback: {}", effectiveGameId, e.getMessage());
             return fallback(state, self);
         }
     }
@@ -90,9 +96,6 @@ public class GrpcAgentBridge implements BuiltinAgent {
         return new FoldAction(self.getSeatId());
     }
 
-    /**
-     * Shuts down the underlying gRPC channel.
-     */
     public void shutdown() {
         if (channel != null && !channel.isShutdown()) {
             channel.shutdown();

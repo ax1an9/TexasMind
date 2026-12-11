@@ -4,8 +4,6 @@ import com.texasholdem.ai.BuiltinAgent;
 import com.texasholdem.ai.SimpleHoldemAgent;
 import com.texasholdem.ai.grpc.GrpcAgentBridge;
 import com.texasholdem.ai.grpc.GrpcAgentConfig;
-import poker_agent.PokerAgentGrpc;
-import poker_agent.PokerAgentOuterClass;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import org.slf4j.Logger;
@@ -13,9 +11,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import poker_agent.PokerAgentGrpc;
+import poker_agent.PokerAgentOuterClass;
 
 import javax.annotation.PreDestroy;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Configuration
 public class AppConfig {
@@ -34,6 +35,9 @@ public class AppConfig {
     private int grpcTimeoutMs;
 
     private ManagedChannel grpcChannel;
+    private ExecutorService aiExecutor;
+    private ExecutorService ioExecutor;
+    private ScheduledExecutorService turnScheduler;
 
     @Bean
     public BuiltinAgent simpleAgent() {
@@ -64,6 +68,47 @@ public class AppConfig {
         return simpleAgent();
     }
 
+    @Bean(name = "aiExecutor")
+    public ExecutorService aiExecutor() {
+        AtomicInteger counter = new AtomicInteger(1);
+        this.aiExecutor = new ThreadPoolExecutor(
+                4, 16, 60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(256),
+                r -> {
+                    Thread t = new Thread(r, "poker-ai-" + counter.getAndIncrement());
+                    t.setDaemon(true);
+                    return t;
+                },
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        return this.aiExecutor;
+    }
+
+    @Bean(name = "ioExecutor")
+    public ExecutorService ioExecutor() {
+        AtomicInteger counter = new AtomicInteger(1);
+        this.ioExecutor = new ThreadPoolExecutor(
+                2, 8, 60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(512),
+                r -> {
+                    Thread t = new Thread(r, "poker-io-" + counter.getAndIncrement());
+                    t.setDaemon(true);
+                    return t;
+                },
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        return this.ioExecutor;
+    }
+
+    @Bean(name = "turnScheduler")
+    public ScheduledExecutorService turnScheduler() {
+        AtomicInteger counter = new AtomicInteger(1);
+        this.turnScheduler = Executors.newScheduledThreadPool(2, r -> {
+            Thread t = new Thread(r, "poker-timer-" + counter.getAndIncrement());
+            t.setDaemon(true);
+            return t;
+        });
+        return this.turnScheduler;
+    }
+
     public boolean isGrpcAgentAvailable() {
         if (grpcChannel == null)
             return false;
@@ -82,6 +127,22 @@ public class AppConfig {
     public void cleanup() {
         if (grpcChannel != null) {
             grpcChannel.shutdown();
+        }
+        shutdownExecutor(aiExecutor);
+        shutdownExecutor(ioExecutor);
+        shutdownExecutor(turnScheduler);
+    }
+
+    private void shutdownExecutor(ExecutorService executor) {
+        if (executor == null) return;
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 }

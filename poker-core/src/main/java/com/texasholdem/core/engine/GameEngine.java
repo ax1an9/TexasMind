@@ -61,13 +61,13 @@ public final class GameEngine {
         if (players.size() == 2) {
             // Heads-up: dealer is SB, other player is BB. Dealer acts first preflop.
             smallBlindIndex = normalizedDealer;
-            bigBlindIndex = nextActiveIndex(players, normalizedDealer);
+            bigBlindIndex = (normalizedDealer + 1) % players.size();
             firstToAct = smallBlindIndex;
         } else {
             // 3+ players: SB is next after dealer, BB after SB. First to act is after BB.
-            smallBlindIndex = nextActiveIndex(players, normalizedDealer);
-            bigBlindIndex = nextActiveIndex(players, smallBlindIndex);
-            firstToAct = nextActiveIndex(players, bigBlindIndex);
+            smallBlindIndex = (normalizedDealer + 1) % players.size();
+            bigBlindIndex = (smallBlindIndex + 1) % players.size();
+            firstToAct = (bigBlindIndex + 1) % players.size();
         }
 
         players.set(smallBlindIndex, postBlind(players.get(smallBlindIndex), config.getSmallBlind()));
@@ -78,10 +78,25 @@ public final class GameEngine {
         players.set(smallBlindIndex, players.get(smallBlindIndex).withActedThisRound(false));
         players.set(bigBlindIndex, players.get(bigBlindIndex).withActedThisRound(false));
 
+        int currentBet = Math.max(
+                players.get(smallBlindIndex).getRoundContribution(),
+                players.get(bigBlindIndex).getRoundContribution());
+        int bigBlind = config.getBigBlind();
         PotInfo pot = PotInfo.fromPlayers(players);
-        return new GameState(GamePhase.PRE_FLOP, Collections.<Card>emptyList(), players, pot,
-                Collections.<Action>emptyList(), normalizedDealer, firstToAct, config.getBigBlind(), handNumber, 1,
-                shuffled, deckIndex);
+
+        // Ensure firstToAct points to a player who can act (handles blind all-in edge cases)
+        if (!players.get(firstToAct).canAct()) {
+            firstToAct = nextActiveIndex(players, firstToAct);
+        }
+
+        GameState initial = new GameState(GamePhase.PRE_FLOP, Collections.<Card>emptyList(), players, pot,
+                Collections.<Action>emptyList(), normalizedDealer, firstToAct, currentBet, handNumber, 1,
+                shuffled, deckIndex, bigBlind, bigBlind);
+
+        if (firstToAct < 0 || (countPlayersWhoCanAct(players) <= 1 && allActiveMatched(players, currentBet))) {
+            return advanceStreet(initial, players, Collections.<Action>emptyList());
+        }
+        return initial;
     }
 
     public GameState applyAction(GameState state, Action action) {
@@ -107,6 +122,8 @@ public final class GameEngine {
         history.add(action);
 
         int currentBet = state.getCurrentBet();
+        int minRaiseIncrement = state.getMinRaiseIncrement();
+        int bigBlind = state.getBigBlind();
         boolean raised = false;
         PlayerState updatedActor;
 
@@ -123,17 +140,48 @@ public final class GameEngine {
             case CALL:
                 updatedActor = commitToTarget(actor, currentBet);
                 break;
-            case BET:
-            case RAISE:
-                if (action.getAmount() <= currentBet) {
-                    throw new IllegalArgumentException("Bet or raise must exceed the current bet");
+            case BET: {
+                if (currentBet > 0) {
+                    throw new IllegalArgumentException("Cannot bet when facing an existing bet; use RAISE");
+                }
+                int maxTarget = actor.getRoundContribution() + actor.getChips();
+                int minBet = Math.max(1, bigBlind);
+                if (action.getAmount() <= 0) {
+                    throw new IllegalArgumentException("Bet must be positive");
+                }
+                if (action.getAmount() < minBet && action.getAmount() < maxTarget) {
+                    throw new IllegalArgumentException("Bet must be at least big blind (" + minBet + ") unless all-in");
                 }
                 updatedActor = commitToTarget(actor, action.getAmount());
                 raised = updatedActor.getRoundContribution() > currentBet;
+                if (raised) {
+                    minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
+                }
                 break;
+            }
+            case RAISE: {
+                if (action.getAmount() <= currentBet) {
+                    throw new IllegalArgumentException("Bet or raise must exceed the current bet");
+                }
+                int maxTarget = actor.getRoundContribution() + actor.getChips();
+                int minRaiseTarget = currentBet + Math.max(1, minRaiseIncrement);
+                if (action.getAmount() < minRaiseTarget && action.getAmount() < maxTarget) {
+                    throw new IllegalArgumentException(
+                            "Raise must be at least " + minRaiseTarget + " unless all-in");
+                }
+                updatedActor = commitToTarget(actor, action.getAmount());
+                raised = updatedActor.getRoundContribution() > currentBet;
+                if (raised) {
+                    minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
+                }
+                break;
+            }
             case ALL_IN:
                 updatedActor = commitToTarget(actor, actor.getRoundContribution() + actor.getChips());
                 raised = updatedActor.getRoundContribution() > currentBet;
+                if (raised) {
+                    minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
+                }
                 break;
             default:
                 throw new IllegalStateException("Unsupported action type: " + action.getType());
@@ -154,10 +202,14 @@ public final class GameEngine {
         }
 
         int nextPlayer = nextActiveIndex(players, currentIndex);
+        if (nextPlayer < 0) {
+            return advanceStreet(state, players, history);
+        }
+
         PotInfo pot = PotInfo.fromPlayers(players);
         return new GameState(state.getPhase(), state.getBoard(), players, pot, history, state.getDealerPosition(),
                 nextPlayer, currentBet, state.getHandNumber(), state.getRoundNumber(), state.getDeck(),
-                state.getDeckIndex());
+                state.getDeckIndex(), bigBlind, minRaiseIncrement);
     }
 
     private GameState settleByFold(GameState state, List<PlayerState> players, List<Action> history) {
@@ -176,7 +228,7 @@ public final class GameEngine {
 
         return new GameState(GamePhase.SETTLED, state.getBoard(), settledPlayers, PotInfo.empty(), history,
                 state.getDealerPosition(), -1, 0, state.getHandNumber(), state.getRoundNumber(), state.getDeck(),
-                state.getDeckIndex());
+                state.getDeckIndex(), state.getBigBlind(), Math.max(1, state.getBigBlind()));
     }
 
     private GameState advanceStreet(GameState state, List<PlayerState> players, List<Action> history) {
@@ -198,17 +250,19 @@ public final class GameEngine {
         List<PlayerState> resetPlayers = resetForNewRound(players);
         int currentPlayer = nextActiveIndex(resetPlayers, state.getDealerPosition());
         PotInfo pot = PotInfo.fromPlayers(resetPlayers);
+        int nextMinRaise = Math.max(1, state.getBigBlind());
 
-        // If no player can act (e.g. all-in), keep advancing until settled
-        if (currentPlayer < 0) {
+        // If <= 1 player can still act (everyone else is folded or all-in), auto run-out to showdown
+        if (currentPlayer < 0 || countPlayersWhoCanAct(resetPlayers) <= 1) {
             GameState intermediate = new GameState(nextPhase, board, resetPlayers, pot, history,
                     state.getDealerPosition(), -1, 0, state.getHandNumber(), state.getRoundNumber() + 1,
-                    state.getDeck(), deckIndex);
+                    state.getDeck(), deckIndex, state.getBigBlind(), nextMinRaise);
             return advanceStreet(intermediate, resetPlayers, history);
         }
 
         return new GameState(nextPhase, board, resetPlayers, pot, history, state.getDealerPosition(), currentPlayer, 0,
-                state.getHandNumber(), state.getRoundNumber() + 1, state.getDeck(), deckIndex);
+                state.getHandNumber(), state.getRoundNumber() + 1, state.getDeck(), deckIndex,
+                state.getBigBlind(), nextMinRaise);
     }
 
     private GameState settleShowdown(GameState state, List<PlayerState> players, List<Action> history) {
@@ -265,7 +319,7 @@ public final class GameEngine {
 
         return new GameState(GamePhase.SETTLED, state.getBoard(), settledPlayers, PotInfo.empty(), history,
                 state.getDealerPosition(), -1, 0, state.getHandNumber(), state.getRoundNumber(), state.getDeck(),
-                state.getDeckIndex());
+                state.getDeckIndex(), state.getBigBlind(), Math.max(1, state.getBigBlind()));
     }
 
     private List<PotSlice> buildSlices(PotInfo pot) {
@@ -322,10 +376,32 @@ public final class GameEngine {
         return true;
     }
 
+    private boolean allActiveMatched(List<PlayerState> players, int currentBet) {
+        for (PlayerState player : players) {
+            if (player.isFolded() || player.isAllIn()) {
+                continue;
+            }
+            if (player.getRoundContribution() != currentBet) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private int countPlayersStillIn(List<PlayerState> players) {
         int count = 0;
         for (PlayerState player : players) {
             if (!player.isFolded()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private int countPlayersWhoCanAct(List<PlayerState> players) {
+        int count = 0;
+        for (PlayerState player : players) {
+            if (player.canAct()) {
                 count++;
             }
         }
@@ -337,7 +413,7 @@ public final class GameEngine {
         for (int offset = 1; offset <= size; offset++) {
             int index = (startIndex + offset) % size;
             PlayerState player = players.get(index);
-            if (!player.isFolded() && !player.isAllIn()) {
+            if (player.canAct()) {
                 return index;
             }
         }
@@ -360,7 +436,7 @@ public final class GameEngine {
             case RIVER:
                 return GamePhase.SHOWDOWN;
             default:
-                return GamePhase.SHOWDOWN;
+                return GamePhase.SETTLED;
         }
     }
 }

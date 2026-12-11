@@ -12,34 +12,47 @@ import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class RoomManager {
     private final Map<String, GameRoom> rooms = new ConcurrentHashMap<>();
+    private final Map<String, String> userRoomMap = new ConcurrentHashMap<>();
     private final AtomicInteger roomCounter = new AtomicInteger(0);
     private final BroadcastService broadcastService;
     private final ReplayRecorder replayRecorder;
     private final PlayerStatsService statsService;
     private final BuiltinAgent simpleAgent;
     private final BuiltinAgent grpcAgent;
+    private final ExecutorService aiExecutor;
+    private final ExecutorService ioExecutor;
+    private final ScheduledExecutorService turnScheduler;
 
     public RoomManager(BroadcastService broadcastService, ReplayRecorder replayRecorder,
                        PlayerStatsService statsService,
-                       BuiltinAgent simpleAgent,
-                       @Autowired(required = false) @Qualifier("grpcAgent") BuiltinAgent grpcAgent) {
+                       @Qualifier("simpleAgent") BuiltinAgent simpleAgent,
+                       @Autowired(required = false) @Qualifier("grpcAgent") BuiltinAgent grpcAgent,
+                       @Qualifier("aiExecutor") ExecutorService aiExecutor,
+                       @Qualifier("ioExecutor") ExecutorService ioExecutor,
+                       @Qualifier("turnScheduler") ScheduledExecutorService turnScheduler) {
         this.broadcastService = broadcastService;
         this.replayRecorder = replayRecorder;
         this.statsService = statsService;
         this.simpleAgent = simpleAgent;
         this.grpcAgent = grpcAgent;
+        this.aiExecutor = aiExecutor;
+        this.ioExecutor = ioExecutor;
+        this.turnScheduler = turnScheduler;
     }
 
     public GameRoom createRoom(String name, int maxPlayers, int smallBlind, int bigBlind, int startingChips) {
         String roomId = "room_" + roomCounter.incrementAndGet();
         GameConfig config = new GameConfig(smallBlind, bigBlind, maxPlayers, startingChips);
         GameRoom room = new GameRoom(roomId, name, config, broadcastService, replayRecorder,
-                statsService, simpleAgent, grpcAgent);
+                statsService, simpleAgent, grpcAgent, aiExecutor, ioExecutor, turnScheduler,
+                this::removeRoom);
         rooms.put(roomId, room);
         return room;
     }
@@ -48,9 +61,28 @@ public class RoomManager {
         return rooms.get(roomId);
     }
 
+    public void registerUserRoom(String userId, String roomId) {
+        if (userId != null && roomId != null) {
+            userRoomMap.put(userId, roomId);
+        }
+    }
+
+    public void unregisterUserRoom(String userId, String roomId) {
+        if (userId != null) {
+            userRoomMap.remove(userId, roomId);
+        }
+    }
+
+    public String getUserRoomId(String userId) {
+        return userId != null ? userRoomMap.get(userId) : null;
+    }
+
     public List<RoomInfo> listRooms() {
         List<RoomInfo> list = new ArrayList<>();
         for (GameRoom room : rooms.values()) {
+            if (room.getStatus() == RoomStatus.CLOSED) {
+                continue;
+            }
             list.add(new RoomInfo(room.getRoomId(), room.getName(),
                     room.getPlayerCount(), room.getGameConfig().getMaxPlayers(),
                     room.getStatus().name()));
@@ -59,6 +91,9 @@ public class RoomManager {
     }
 
     public void removeRoom(String roomId) {
-        rooms.remove(roomId);
+        GameRoom removed = rooms.remove(roomId);
+        if (removed != null) {
+            userRoomMap.entrySet().removeIf(e -> roomId.equals(e.getValue()));
+        }
     }
 }

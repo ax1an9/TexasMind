@@ -1,10 +1,10 @@
 #!/bin/sh
 set -e
 
-# Wait for backend to be reachable
+# Wait for backend health endpoint to be reachable
 echo "Waiting for backend..."
 for i in $(seq 1 30); do
-  if wget -qO /dev/null http://backend:8080 2>/dev/null; then
+  if wget -qO /dev/null http://backend:8080/health 2>/dev/null; then
     echo "Backend is ready"
     break
   fi

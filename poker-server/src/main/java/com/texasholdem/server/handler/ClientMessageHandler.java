@@ -48,6 +48,7 @@ public class ClientMessageHandler {
         );
 
         room.join(new PlayerConnection(userId, userId, false));
+        roomManager.registerUserRoom(userId, room.getRoomId());
 
         broadcastService.sendToLobby(new RoomListMessage(roomManager.listRooms()));
         RoomCreatedMessage createdMsg = new RoomCreatedMessage(room.getRoomId(), room.getName());
@@ -79,6 +80,7 @@ public class ClientMessageHandler {
                     new ErrorMessage("Cannot join room", "JOIN_FAILED"));
             return;
         }
+        roomManager.registerUserRoom(userId, room.getRoomId());
 
         broadcastService.sendToLobby(new RoomListMessage(roomManager.listRooms()));
         room.sendRoomStateToUser(userId);
@@ -91,6 +93,7 @@ public class ClientMessageHandler {
         if (room == null) return;
 
         room.removePlayer(userId);
+        roomManager.unregisterUserRoom(userId, room.getRoomId());
         broadcastService.sendToLobby(new RoomListMessage(roomManager.listRooms()));
     }
 
@@ -194,18 +197,20 @@ public class ClientMessageHandler {
         msg.setRecentHands(profile.getRecent().getHandsPlayed());
         msg.setSessionHands(profile.getCurrentSession().getHandsPlayed());
 
+        PlayerProfile.StatsWindow selectedWindow = selectWindow(profile, request.getWindow());
+
         Map<String, Double> publicStats = new HashMap<>();
-        publicStats.put("vpip", profile.getAllTime().getVpip().getValue());
-        publicStats.put("pfr", profile.getAllTime().getPfr().getValue());
-        publicStats.put("handsPlayed", (double) profile.getAllTime().getHandsPlayed());
+        publicStats.put("vpip", selectedWindow.getVpip().getValue());
+        publicStats.put("pfr", selectedWindow.getPfr().getValue());
+        publicStats.put("handsPlayed", (double) selectedWindow.getHandsPlayed());
         msg.setPublicStats(publicStats);
 
         Map<String, Double> privateStats = new HashMap<>();
-        privateStats.put("threeBet", profile.getAllTime().getThreeBet().getValue());
-        privateStats.put("af", profile.getAllTime().getAf().getValue());
-        privateStats.put("wtsd", profile.getAllTime().getWtsd().getValue());
-        privateStats.put("wsd", profile.getAllTime().getWsd().getValue());
-        privateStats.put("foldToCbet", profile.getAllTime().getFoldToCbet().getValue());
+        privateStats.put("threeBet", selectedWindow.getThreeBet().getValue());
+        privateStats.put("af", selectedWindow.getAf().getValue());
+        privateStats.put("wtsd", selectedWindow.getWtsd().getValue());
+        privateStats.put("wsd", selectedWindow.getWsd().getValue());
+        privateStats.put("foldToCbet", selectedWindow.getFoldToCbet().getValue());
         msg.setPrivateStats(privateStats);
 
         broadcastService.sendToUser(userId, "/queue/player-stats", msg);
@@ -234,6 +239,16 @@ public class ClientMessageHandler {
         msg.setConfidence(Math.min(1.0, profile.getAllTime().getHandsPlayed() / 100.0));
 
         broadcastService.sendToUser(userId, "/queue/player-style", msg);
+    }
+
+    private PlayerProfile.StatsWindow selectWindow(PlayerProfile profile, String window) {
+        if ("recent".equalsIgnoreCase(window)) {
+            return profile.getRecent();
+        }
+        if ("currentSession".equalsIgnoreCase(window) || "session".equalsIgnoreCase(window)) {
+            return profile.getCurrentSession();
+        }
+        return profile.getAllTime();
     }
 
     private String classifyStyle(String tightness, String aggressiveness) {

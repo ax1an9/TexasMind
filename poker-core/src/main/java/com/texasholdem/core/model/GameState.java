@@ -17,10 +17,20 @@ public final class GameState {
     private final int roundNumber;
     private final List<Card> deck;
     private final int deckIndex;
+    private final int bigBlind;
+    private final int minRaiseIncrement;
 
     public GameState(GamePhase phase, List<Card> board, List<PlayerState> players, PotInfo pot,
             List<Action> actionHistory, int dealerPosition, int currentPlayerPosition, int currentBet,
             int handNumber, int roundNumber, List<Card> deck, int deckIndex) {
+        this(phase, board, players, pot, actionHistory, dealerPosition, currentPlayerPosition, currentBet,
+                handNumber, roundNumber, deck, deckIndex, 0, Math.max(1, currentBet));
+    }
+
+    public GameState(GamePhase phase, List<Card> board, List<PlayerState> players, PotInfo pot,
+            List<Action> actionHistory, int dealerPosition, int currentPlayerPosition, int currentBet,
+            int handNumber, int roundNumber, List<Card> deck, int deckIndex,
+            int bigBlind, int minRaiseIncrement) {
         this.phase = phase;
         this.board = Collections.unmodifiableList(new ArrayList<Card>(board));
         this.players = Collections.unmodifiableList(new ArrayList<PlayerState>(players));
@@ -33,6 +43,8 @@ public final class GameState {
         this.roundNumber = roundNumber;
         this.deck = Collections.unmodifiableList(new ArrayList<Card>(deck));
         this.deckIndex = deckIndex;
+        this.bigBlind = bigBlind;
+        this.minRaiseIncrement = Math.max(1, minRaiseIncrement);
     }
 
     public GamePhase getPhase() {
@@ -81,6 +93,14 @@ public final class GameState {
 
     public int getDeckIndex() {
         return deckIndex;
+    }
+
+    public int getBigBlind() {
+        return bigBlind;
+    }
+
+    public int getMinRaiseIncrement() {
+        return minRaiseIncrement;
     }
 
     public PlayerState getCurrentPlayer() {

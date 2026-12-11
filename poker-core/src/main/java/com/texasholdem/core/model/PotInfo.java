@@ -38,19 +38,33 @@ public final class PotInfo {
     }
 
     public static PotInfo fromPlayers(List<PlayerState> players) {
-        List<Integer> thresholds = new ArrayList<Integer>();
+        int totalMoney = 0;
+        List<Integer> contenderThresholds = new ArrayList<Integer>();
         for (PlayerState player : players) {
-            if (player.getTotalContribution() > 0) {
-                thresholds.add(player.getTotalContribution());
+            totalMoney += player.getTotalContribution();
+            if (!player.isFolded() && player.getTotalContribution() > 0) {
+                contenderThresholds.add(player.getTotalContribution());
             }
         }
-        if (thresholds.isEmpty()) {
+        if (totalMoney <= 0) {
             return empty();
         }
-        Collections.sort(thresholds);
+
+        // Fallback if no non-folded player contributed (e.g. everyone folded except a 0-contribution seat)
+        if (contenderThresholds.isEmpty()) {
+            List<String> eligible = new ArrayList<String>();
+            for (PlayerState player : players) {
+                if (!player.isFolded()) {
+                    eligible.add(player.getSeatId());
+                }
+            }
+            return new PotInfo(new PotSlice(totalMoney, totalMoney, eligible), Collections.<PotSlice>emptyList());
+        }
+
+        Collections.sort(contenderThresholds);
         List<Integer> uniqueThresholds = new ArrayList<Integer>();
         Integer previous = null;
-        for (Integer threshold : thresholds) {
+        for (Integer threshold : contenderThresholds) {
             if (!threshold.equals(previous)) {
                 uniqueThresholds.add(threshold);
             }
@@ -59,17 +73,30 @@ public final class PotInfo {
 
         List<PotSlice> slices = new ArrayList<PotSlice>();
         int previousThreshold = 0;
-        for (Integer threshold : uniqueThresholds) {
+        int allocated = 0;
+        for (int i = 0; i < uniqueThresholds.size(); i++) {
+            int threshold = uniqueThresholds.get(i);
+            int amount = 0;
             List<String> eligible = new ArrayList<String>();
-            int contributors = 0;
             for (PlayerState player : players) {
-                if (player.getTotalContribution() >= threshold) {
-                    contributors++;
+                int contrib = player.getTotalContribution();
+                if (contrib > previousThreshold) {
+                    amount += Math.min(contrib, threshold) - previousThreshold;
+                }
+                if (!player.isFolded() && contrib >= threshold) {
                     eligible.add(player.getSeatId());
                 }
             }
-            int amount = (threshold - previousThreshold) * contributors;
-            slices.add(new PotSlice(amount, threshold, eligible));
+            allocated += amount;
+            // Fold any excess dead money from folded players above the highest contender threshold
+            // into the final eligible slice so chips are strictly conserved.
+            if (i == uniqueThresholds.size() - 1 && allocated < totalMoney) {
+                amount += (totalMoney - allocated);
+                allocated = totalMoney;
+            }
+            if (amount > 0) {
+                slices.add(new PotSlice(amount, threshold, eligible));
+            }
             previousThreshold = threshold;
         }
 
@@ -77,7 +104,8 @@ public final class PotInfo {
             return empty();
         }
         PotSlice mainPot = slices.get(0);
-        List<PotSlice> sidePots = slices.size() > 1 ? slices.subList(1, slices.size())
+        List<PotSlice> sidePots = slices.size() > 1
+                ? slices.subList(1, slices.size())
                 : Collections.<PotSlice>emptyList();
         return new PotInfo(mainPot, sidePots);
     }

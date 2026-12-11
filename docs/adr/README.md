@@ -1,0 +1,11 @@
+# Architecture Decision Records (ADR)
+
+This directory records key architectural trade-offs and constraints for TexasMind.
+
+| ID | Title | Status |
+|---|---|---|
+| [ADR-001](ADR-001-room-concurrency-model.md) | Single-Room ReentrantLock with Shared Bounded Executors | Accepted |
+| [ADR-002](ADR-002-stateless-python-agent.md) | Stateless Python ReAct Agent with Request-Scoped Context | Accepted |
+| [ADR-003](ADR-003-stats-sliding-window.md) | Embedded Ring-Buffer Sliding Window for Player Stats | Accepted |
+| [ADR-004](ADR-004-core-rules-invariants.md) | Core Texas Hold'em Rules Invariants & Scope | Accepted |
+| [ADR-005](ADR-005-proto-single-source-and-docker-build.md) | Single-Source Protobuf & Container Build-Time Generation | Accepted |

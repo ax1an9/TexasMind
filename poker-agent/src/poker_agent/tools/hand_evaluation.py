@@ -6,6 +6,22 @@ from collections import Counter
 from ..models import Card
 from .base import PokerTool
 
+_RANK_ORDER = {
+    "TWO": 2,
+    "THREE": 3,
+    "FOUR": 4,
+    "FIVE": 5,
+    "SIX": 6,
+    "SEVEN": 7,
+    "EIGHT": 8,
+    "NINE": 9,
+    "TEN": 10,
+    "JACK": 11,
+    "QUEEN": 12,
+    "KING": 13,
+    "ACE": 14,
+}
+
 
 class HandEvaluationTool(PokerTool):
     @property
@@ -14,48 +30,109 @@ class HandEvaluationTool(PokerTool):
 
     @property
     def description(self) -> str:
-        return "Estimate hand strength and a coarse win-rate signal from hole cards and board cards."
+        return "Estimate hand strength (0.0-1.0) and coarse win-rate signal from hole cards and board cards."
 
     def run(self, **kwargs: object) -> str:
         hole_cards = [Card.model_validate(item) for item in kwargs.get("hole_cards", [])]
         board = [Card.model_validate(item) for item in kwargs.get("board", [])]
-        strength = self._estimate_strength(hole_cards, board)
+        strength = round(self._estimate_strength(hole_cards, board), 3)
         payload = {
             "strength": strength,
-            "estimated_win_rate": round(min(0.95, 0.2 + strength * 0.7), 3),
+            "estimated_win_rate": round(min(0.95, 0.15 + strength * 0.78), 3),
             "summary": self._summary(strength),
         }
         return json.dumps(payload, ensure_ascii=False)
 
     def _estimate_strength(self, hole_cards: list[Card], board: list[Card]) -> float:
-        ranks = [card.rank.value for card in hole_cards + board]
-        if not ranks:
+        if not hole_cards:
             return 0.0
+        if not board:
+            return self._preflop_strength(hole_cards)
+        return self._postflop_strength(hole_cards, board)
 
-        count = Counter(ranks)
-        pair_bonus = max(count.values()) if count else 1
-        suited_bonus = 0.12 if len({card.suit for card in hole_cards}) == 1 and len(hole_cards) >= 2 else 0.0
-        board_bonus = min(len(board) * 0.05, 0.2)
-        rank_bonus = sum(self._rank_score(rank) for rank in ranks[:2]) / 20.0
-        return min(1.0, 0.2 + (pair_bonus - 1) * 0.25 + suited_bonus + board_bonus + rank_bonus)
+    def _preflop_strength(self, hole_cards: list[Card]) -> float:
+        if len(hole_cards) < 2:
+            return 0.1
+        v1 = _RANK_ORDER.get(hole_cards[0].rank.value, 2)
+        v2 = _RANK_ORDER.get(hole_cards[1].rank.value, 2)
+        high, low = max(v1, v2), min(v1, v2)
+        suited = hole_cards[0].suit == hole_cards[1].suit
+        gap = high - low
 
-    def _rank_score(self, rank: str) -> int:
-        order = {
-            "TWO": 2,
-            "THREE": 3,
-            "FOUR": 4,
-            "FIVE": 5,
-            "SIX": 6,
-            "SEVEN": 7,
-            "EIGHT": 8,
-            "NINE": 9,
-            "TEN": 10,
-            "JACK": 11,
-            "QUEEN": 12,
-            "KING": 13,
-            "ACE": 14,
-        }
-        return order.get(rank, 0)
+        if high == low:
+            # Pocket pairs: 22 ~ 0.52, AA ~ 0.92
+            return min(0.95, 0.45 + (high - 2) / 12.0 * 0.47)
+
+        # Non-pair hands: 7-2o ~ 0.15, AKs ~ 0.76
+        score = 0.08 + ((high - 2) / 12.0) * 0.30 + ((low - 2) / 12.0) * 0.18
+        if suited:
+            score += 0.06
+        if gap == 1:
+            score += 0.06
+        elif gap == 2:
+            score += 0.03
+        if high >= 12 and low >= 10:
+            score += 0.08
+        return max(0.05, min(0.85, score))
+
+    def _postflop_strength(self, hole_cards: list[Card], board: list[Card]) -> float:
+        all_cards = hole_cards + board
+        hole_vals = sorted((_RANK_ORDER.get(c.rank.value, 2) for c in hole_cards), reverse=True)
+        all_vals = [_RANK_ORDER.get(c.rank.value, 2) for c in all_cards]
+        board_counts = Counter(_RANK_ORDER.get(c.rank.value, 2) for c in board)
+        all_counts = Counter(all_vals)
+        suit_counts = Counter(c.suit.value for c in all_cards)
+
+        is_flush = any(cnt >= 5 for cnt in suit_counts.values())
+        is_straight = self._has_straight(set(all_vals))
+
+        # Rank multiplicities strictly improved by hole cards (avoid overrating board-only pairs)
+        improved_counts = [
+            (cnt, val)
+            for val, cnt in all_counts.items()
+            if cnt > board_counts.get(val, 0)
+        ]
+        improved_counts.sort(reverse=True)
+        max_improved = improved_counts[0][0] if improved_counts else 1
+        pair_groups = sum(1 for cnt, _ in improved_counts if cnt >= 2)
+
+        if is_flush and is_straight:
+            return 0.98
+        if max_improved >= 4:
+            return 0.95
+        if max_improved == 3 and (pair_groups >= 2 or any(c >= 2 for c in all_counts.values() if c != 3)):
+            return 0.90
+        if is_flush:
+            return 0.82
+        if is_straight:
+            return 0.75
+        if max_improved == 3:
+            return 0.66
+        if pair_groups >= 2:
+            return 0.56
+        if max_improved == 2:
+            pair_val = improved_counts[0][1]
+            board_max = max((_RANK_ORDER.get(c.rank.value, 2) for c in board), default=2)
+            # Top pair or overpair scores higher than bottom pair
+            return 0.48 if pair_val >= board_max else 0.36
+
+        # High card only
+        kicker_bonus = (hole_vals[0] - 2) / 12.0 * 0.14
+        return round(0.10 + kicker_bonus, 3)
+
+    def _has_straight(self, values: set[int]) -> bool:
+        if 14 in values:
+            values = values | {1}
+        ordered = sorted(values)
+        run = 1
+        for i in range(1, len(ordered)):
+            if ordered[i] == ordered[i - 1] + 1:
+                run += 1
+                if run >= 5:
+                    return True
+            else:
+                run = 1
+        return False
 
     def _summary(self, strength: float) -> str:
         if strength >= 0.8:

@@ -8,8 +8,7 @@ import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
 
-import java.security.Principal;
-import java.util.Map;
+import java.util.UUID;
 
 @Component
 public class UserInterceptor implements ChannelInterceptor {
@@ -19,9 +18,13 @@ public class UserInterceptor implements ChannelInterceptor {
         StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
         if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
             String userId = accessor.getFirstNativeHeader("userId");
-            if (userId != null && !userId.isEmpty()) {
-                accessor.setUser(() -> userId);
+            if (userId == null || userId.trim().isEmpty()) {
+                userId = "guest_" + UUID.randomUUID().toString().substring(0, 8);
+            } else {
+                userId = userId.trim();
             }
+            final String resolvedUserId = userId;
+            accessor.setUser(() -> resolvedUserId);
         }
         return message;
     }

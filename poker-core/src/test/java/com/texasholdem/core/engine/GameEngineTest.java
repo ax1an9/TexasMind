@@ -1,6 +1,7 @@
 package com.texasholdem.core.engine;
 
 import com.texasholdem.core.model.Action;
+import com.texasholdem.core.model.AllInAction;
 import com.texasholdem.core.model.CallAction;
 import com.texasholdem.core.model.Card;
 import com.texasholdem.core.model.CheckAction;
@@ -9,12 +10,15 @@ import com.texasholdem.core.model.GameConfig;
 import com.texasholdem.core.model.GamePhase;
 import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
+import com.texasholdem.core.model.PotInfo;
+import com.texasholdem.core.model.RaiseAction;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class GameEngineTest {
     @Test
@@ -28,7 +32,7 @@ class GameEngineTest {
         state = engine.applyAction(state, action);
 
         assertEquals(GamePhase.SETTLED, state.getPhase());
-        assertEquals(400, state.getPlayers().get(0).getChips() + state.getPlayers().get(1).getChips());
+        assertEquals(400, totalChips(state));
     }
 
     @Test
@@ -48,7 +52,7 @@ class GameEngineTest {
                 state.getActionHistory(),
                 state.getDealerPosition(), state.getCurrentPlayerPosition(), state.getCurrentBet(),
                 state.getHandNumber(),
-                state.getRoundNumber(), deck, 0);
+                state.getRoundNumber(), deck, 0, config.getBigBlind(), config.getBigBlind());
 
         while (state.getPhase() != GamePhase.SETTLED) {
             PlayerState current = state.getCurrentPlayer();
@@ -63,5 +67,69 @@ class GameEngineTest {
         }
 
         assertEquals(GamePhase.SETTLED, state.getPhase());
+        assertEquals(400, totalChips(state));
+    }
+
+    @Test
+    void conservesChipsWhenHighContributorFolds() {
+        // Player A commits 100 then folds; B and C each commit 50 and stay in.
+        PlayerState a = new PlayerState("A", 100).commit(100, 100).fold();
+        PlayerState b = new PlayerState("B", 50).commit(50, 50);
+        PlayerState c = new PlayerState("C", 50).commit(50, 50);
+
+        PotInfo pot = PotInfo.fromPlayers(Arrays.asList(a, b, c));
+        assertEquals(200, pot.getTotalPot());
+        assertEquals(2, pot.getMainPotSlice().getEligibleSeatIds().size());
+    }
+
+    @Test
+    void enforcesMinimumRaise() {
+        GameEngine engine = new GameEngine();
+        GameConfig config = new GameConfig(5, 10, 6, 200);
+        List<PlayerState> seats = Arrays.asList(new PlayerState("p1", 200), new PlayerState("p2", 200));
+
+        GameState state = engine.startNewHand(config, seats, 0, 42L, 1);
+        String actor = state.getCurrentPlayer().getSeatId();
+
+        // Current bet is 10, big blind is 10 -> minimum raise target is 20
+        assertThrows(IllegalArgumentException.class,
+                () -> engine.applyAction(state, new RaiseAction(actor, 15)));
+
+        GameState raised = engine.applyAction(state, new RaiseAction(actor, 20));
+        assertEquals(20, raised.getCurrentBet());
+    }
+
+    @Test
+    void autoRunsOutWhenAllInConfrontationOccurs() {
+        GameEngine engine = new GameEngine();
+        GameConfig config = new GameConfig(5, 10, 6, 100);
+        List<PlayerState> seats = Arrays.asList(new PlayerState("p1", 100), new PlayerState("p2", 100));
+
+        GameState state = engine.startNewHand(config, seats, 0, 99L, 1);
+        state = engine.applyAction(state, new AllInAction(state.getCurrentPlayer().getSeatId()));
+        state = engine.applyAction(state, new CallAction(state.getCurrentPlayer().getSeatId()));
+
+        assertEquals(GamePhase.SETTLED, state.getPhase());
+        assertEquals(5, state.getBoard().size());
+        assertEquals(200, totalChips(state));
+    }
+
+    @Test
+    void handlesShortStackBlindAllIn() {
+        GameEngine engine = new GameEngine();
+        GameConfig config = new GameConfig(5, 10, 6, 100);
+        List<PlayerState> seats = Arrays.asList(new PlayerState("p1", 5), new PlayerState("p2", 5));
+
+        GameState state = engine.startNewHand(config, seats, 0, 11L, 1);
+        assertEquals(GamePhase.SETTLED, state.getPhase());
+        assertEquals(10, totalChips(state));
+    }
+
+    private int totalChips(GameState state) {
+        int sum = state.getPot().getTotalPot();
+        for (PlayerState p : state.getPlayers()) {
+            sum += p.getChips();
+        }
+        return sum;
     }
 }

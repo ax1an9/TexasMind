@@ -7,7 +7,9 @@ services:
       - mongo-data:/data/db
 
   agent:
-    build: ./poker-agent
+    build:
+      context: .
+      dockerfile: poker-agent/Dockerfile
     ports:
       - "9090:9090"
     volumes:

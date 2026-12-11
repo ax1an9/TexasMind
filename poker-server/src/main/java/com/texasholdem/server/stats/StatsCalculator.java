@@ -22,6 +22,10 @@ public class StatsCalculator {
     }
 
     public static HandStatsUpdate analyzeHand(GameState state, String playerId) {
+        return analyzeHand(state, playerId, 0);
+    }
+
+    public static HandStatsUpdate analyzeHand(GameState state, String playerId, int chipDelta) {
         HandStatsUpdate update = new HandStatsUpdate();
         List<Action> actions = state.getActionHistory();
 
@@ -32,11 +36,13 @@ public class StatsCalculator {
 
         PlayerState player = findPlayer(state, playerId);
         boolean playerFolded = player != null && player.isFolded();
-        boolean isShowdown = state.getPhase() == GamePhase.SETTLED && !playerFolded;
-        update.setReachedShowdown(isShowdown && hasMultiplePlayersAtShowdown(state));
+        boolean reachedShowdown = state.getPhase() == GamePhase.SETTLED
+                && !playerFolded
+                && hasMultiplePlayersAtShowdown(state);
+        update.setReachedShowdown(reachedShowdown);
 
-        if (update.isReachedShowdown()) {
-            update.setWonAtShowdown(isWinner(state, playerId));
+        if (reachedShowdown) {
+            update.setWonAtShowdown(chipDelta > 0);
         }
 
         analyzeFoldToCbet(actions, playerId, update);
@@ -45,32 +51,39 @@ public class StatsCalculator {
 
     private static boolean hasVoluntaryEntry(List<Action> actions, String playerId) {
         for (Action a : actions) {
+            if (a.getPhase() != null && a.getPhase() != GamePhase.PRE_FLOP) continue;
             if (!a.getPlayerId().equals(playerId)) continue;
-            return a.getType() == ActionType.CALL || a.getType() == ActionType.RAISE
-                    || a.getType() == ActionType.BET || a.getType() == ActionType.ALL_IN;
+            if (a.getType() == ActionType.CALL || a.getType() == ActionType.RAISE
+                    || a.getType() == ActionType.BET || a.getType() == ActionType.ALL_IN) {
+                return true;
+            }
         }
         return false;
     }
 
     private static boolean hasPreflopRaise(List<Action> actions, String playerId) {
         for (Action a : actions) {
+            if (a.getPhase() != null && a.getPhase() != GamePhase.PRE_FLOP) continue;
             if (!a.getPlayerId().equals(playerId)) continue;
-            if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET) return true;
-            return false;
+            if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET) {
+                return true;
+            }
         }
         return false;
     }
 
     private static void analyzeThreeBet(List<Action> actions, String playerId, HandStatsUpdate update) {
-        boolean playerFacesOpenRaise = false;
+        boolean facesOpenRaise = false;
         for (Action a : actions) {
+            if (a.getPhase() != null && a.getPhase() != GamePhase.PRE_FLOP) continue;
             if ((a.getType() == ActionType.RAISE || a.getType() == ActionType.BET)
                     && !a.getPlayerId().equals(playerId)) {
-                playerFacesOpenRaise = true;
+                facesOpenRaise = true;
+                continue;
             }
-            if (playerFacesOpenRaise && a.getPlayerId().equals(playerId)) {
+            if (facesOpenRaise && a.getPlayerId().equals(playerId)) {
                 update.setThreeBetOpportunity(true);
-                if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET) {
+                if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET || a.getType() == ActionType.ALL_IN) {
                     update.setThreeBet(true);
                 }
                 return;
@@ -80,6 +93,8 @@ public class StatsCalculator {
 
     private static void analyzeAggression(List<Action> actions, String playerId, HandStatsUpdate update) {
         for (Action a : actions) {
+            GamePhase phase = a.getPhase();
+            if (phase == GamePhase.PRE_FLOP) continue;
             if (!a.getPlayerId().equals(playerId)) continue;
             if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET
                     || a.getType() == ActionType.ALL_IN) {
@@ -102,14 +117,15 @@ public class StatsCalculator {
                 if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET) {
                     preflopRaiser = a.getPlayerId();
                 }
-            } else if (preflopRaiser != null && !preflopRaiser.equals(playerId)) {
+            } else if (phase == GamePhase.FLOP && preflopRaiser != null && !preflopRaiser.equals(playerId)) {
                 if ((a.getType() == ActionType.BET || a.getType() == ActionType.RAISE)
                         && a.getPlayerId().equals(preflopRaiser)) {
                     update.setFacesCbet(true);
                 }
-                if (update.isFacesCbet() && a.getPlayerId().equals(playerId)
-                        && a.getType() == ActionType.FOLD) {
-                    update.setFoldedToCbet(true);
+                if (update.isFacesCbet() && a.getPlayerId().equals(playerId)) {
+                    if (a.getType() == ActionType.FOLD) {
+                        update.setFoldedToCbet(true);
+                    }
                     return;
                 }
             }
@@ -129,15 +145,5 @@ public class StatsCalculator {
             if (!p.isFolded()) active++;
         }
         return active >= 2;
-    }
-
-    private static boolean isWinner(GameState state, String playerId) {
-        PlayerState player = findPlayer(state, playerId);
-        if (player == null || player.isFolded()) return false;
-        int nonFolded = 0;
-        for (PlayerState p : state.getPlayers()) {
-            if (!p.isFolded()) nonFolded++;
-        }
-        return nonFolded == 1;
     }
 }

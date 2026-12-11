@@ -12,18 +12,19 @@ export default function PlayerHUD({ playerId, isSelf }) {
 
   const pub = stats.publicStats;
   const priv = stats.privateStats;
+  const pct = (v) => `${(Number(v ?? 0) * 100).toFixed(0)}%`;
 
   return (
     <div className={styles.hud}>
       <div className={styles.statRow}>
         <span className={styles.label}>VPIP</span>
-        <span className={styles.value}>{(pub.vpip * 100).toFixed(0)}%</span>
+        <span className={styles.value}>{pct(pub.vpip)}</span>
       </div>
       <div className={styles.statRow}>
         <span className={styles.label}>PFR</span>
-        <span className={styles.value}>{(pub.pfr * 100).toFixed(0)}%</span>
+        <span className={styles.value}>{pct(pub.pfr)}</span>
       </div>
-      <div className={styles.hands}>{stats.allTimeHands} {t('common:hands')}</div>
+      <div className={styles.hands}>{stats.allTimeHands ?? 0} {t('common:hands')}</div>
 
       {isSelf && priv && (
         <>
@@ -34,23 +35,23 @@ export default function PlayerHUD({ playerId, isSelf }) {
             <div className={styles.privateStats}>
               <div className={styles.statRow}>
                 <span className={styles.label}>3Bet</span>
-                <span className={styles.value}>{(priv.threeBet * 100).toFixed(0)}%</span>
+                <span className={styles.value}>{pct(priv.threeBet)}</span>
               </div>
               <div className={styles.statRow}>
                 <span className={styles.label}>AF</span>
-                <span className={styles.value}>{priv.af.toFixed(1)}</span>
+                <span className={styles.value}>{Number(priv.af ?? 0).toFixed(1)}</span>
               </div>
               <div className={styles.statRow}>
                 <span className={styles.label}>WTSD</span>
-                <span className={styles.value}>{(priv.wtsd * 100).toFixed(0)}%</span>
+                <span className={styles.value}>{pct(priv.wtsd)}</span>
               </div>
               <div className={styles.statRow}>
                 <span className={styles.label}>W$SD</span>
-                <span className={styles.value}>{(priv.wsd * 100).toFixed(0)}%</span>
+                <span className={styles.value}>{pct(priv.wsd)}</span>
               </div>
               <div className={styles.statRow}>
                 <span className={styles.label}>Fold CB</span>
-                <span className={styles.value}>{(priv.foldToCbet * 100).toFixed(0)}%</span>
+                <span className={styles.value}>{pct(priv.foldToCbet)}</span>
               </div>
             </div>
           )}

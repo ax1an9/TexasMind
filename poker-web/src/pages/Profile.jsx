@@ -6,8 +6,8 @@ import styles from './Profile.module.css';
 
 export default function Profile({ playerId, onBack }) {
   const { t } = useTranslation(['profile', 'common']);
-  const { stats, style } = usePlayerStats(playerId);
-  const [window, setWindow] = useState('allTime');
+  const [selectedWindow, setSelectedWindow] = useState('allTime');
+  const { stats, style } = usePlayerStats(playerId, selectedWindow);
 
   if (!stats) {
     return (
@@ -21,23 +21,26 @@ export default function Profile({ playerId, onBack }) {
     );
   }
 
-  const styleInfo = style ? classifyPlayerStyle(
-    stats.publicStats?.vpip || 0,
-    stats.publicStats?.pfr || 0
-  ) : null;
-
   const pub = stats.publicStats || {};
   const priv = stats.privateStats || {};
+
+  const styleInfo = style ? classifyPlayerStyle(pub.vpip || 0, pub.pfr || 0) : null;
+
+  const handsForWindow = selectedWindow === 'recent'
+    ? (stats.recentHands ?? 0)
+    : selectedWindow === 'session'
+      ? (stats.sessionHands ?? 0)
+      : (stats.allTimeHands ?? 0);
 
   const statCards = [
     { label: 'VPIP', value: formatPercent(pub.vpip || 0), quality: getVpipQuality(pub.vpip) },
     { label: 'PFR', value: formatPercent(pub.pfr || 0), quality: 'avg' },
     { label: '3Bet', value: formatPercent(priv.threeBet || 0), quality: 'avg' },
-    { label: 'AF', value: (priv.af || 0).toFixed(2), quality: getAfQuality(priv.af) },
+    { label: 'AF', value: Number(priv.af ?? 0).toFixed(2), quality: getAfQuality(priv.af) },
     { label: 'WTSD', value: formatPercent(priv.wtsd || 0), quality: 'avg' },
     { label: 'W$SD', value: formatPercent(priv.wsd || 0), quality: getWsdQuality(priv.wsd) },
     { label: 'Fold to CB', value: formatPercent(priv.foldToCbet || 0), quality: 'avg' },
-    { label: t('profile:totalHands'), value: stats.allTimeHands || 0, quality: 'avg' },
+    { label: t('profile:totalHands'), value: handsForWindow, quality: 'avg' },
   ];
 
   const timeLabels = { allTime: t('profile:timeAll'), recent: t('profile:timeRecent'), session: t('profile:timeSession') };
@@ -61,8 +64,8 @@ export default function Profile({ playerId, onBack }) {
         {['allTime', 'recent', 'session'].map(w => (
           <button
             key={w}
-            className={`${styles.tab} ${window === w ? styles.active : ''}`}
-            onClick={() => setWindow(w)}
+            className={`${styles.tab} ${selectedWindow === w ? styles.active : ''}`}
+            onClick={() => setSelectedWindow(w)}
           >
             {timeLabels[w]}
           </button>

@@ -10,7 +10,7 @@ import styles from './Game.module.css';
 
 export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const { t } = useTranslation(['game', 'common']);
-  const { send, subscribe, userId } = useWebSocket();
+  const { connected, send, subscribe, userId } = useWebSocket();
   const [gameState, setGameState] = useState(null);
   const [gameResult, setGameResult] = useState(null);
   const [sessionSummary, setSessionSummary] = useState(null);
@@ -21,18 +21,33 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const prevPhaseRef = useRef(null);
 
   useEffect(() => {
+    if (!connected) return;
+
+    const safeParse = (body) => {
+      try { return JSON.parse(body); } catch { return null; }
+    };
+
     const unsub1 = subscribe('/user/queue/game-state', (msg) => {
-      const data = JSON.parse(msg.body);
+      const data = safeParse(msg.body);
+      if (!data) return;
       setGameState(data);
-      setGameResult(null);
+      // Do not clear gameResult if this is the SETTLED state update arriving around GAME_RESULT
+      if (data.phase !== 'SETTLED') {
+        setGameResult(null);
+      }
       setIsMyTurn(data.currentPlayerId === userId);
 
       if (data.pot?.totalPot > 0) {
         setLastPotAmount(data.pot.totalPot);
       }
 
+      const selfPlayer = (data.players || []).find(p => p.seatId === userId);
       const prev = prevPhaseRef.current;
-      if (prev !== data.phase && (data.phase === 'FLOP' || data.phase === 'TURN' || data.phase === 'RIVER')) {
+      if (
+        prev !== data.phase &&
+        (data.phase === 'FLOP' || data.phase === 'TURN' || data.phase === 'RIVER') &&
+        selfPlayer && !selfPlayer.folded && !selfPlayer.allIn
+      ) {
         send('/app/game/hint', { roomId });
       }
       prevPhaseRef.current = data.phase;
@@ -43,11 +58,13 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
     });
 
     const unsub3 = subscribe('/user/queue/hint-result', (msg) => {
-      setHint(JSON.parse(msg.body));
+      const data = safeParse(msg.body);
+      if (data) setHint(data);
     });
 
     const unsub4 = subscribe('/topic/room/' + roomId, (msg) => {
-      const data = JSON.parse(msg.body);
+      const data = safeParse(msg.body);
+      if (!data) return;
       if (data.type === 'GAME_RESULT') {
         setGameResult(data);
       } else if (data.type === 'SESSION_SUMMARY') {
@@ -58,14 +75,14 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
     });
 
     const unsub5 = subscribe('/user/queue/room-state', (msg) => {
-      const data = JSON.parse(msg.body);
-      setRoomState(data);
+      const data = safeParse(msg.body);
+      if (data) setRoomState(data);
     });
 
     send('/app/room/state', { roomId });
 
     return () => { unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); };
-  }, [roomId, subscribe, userId, send]);
+  }, [roomId, connected, subscribe, userId, send]);
 
   const handleAction = useCallback((actionType, amount) => {
     send('/app/game/action', { roomId, action: actionType, amount });
@@ -148,7 +165,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                   <span>{t('game:finalChips')}</span>
                   <span>{t('game:netProfit')}</span>
                 </div>
-                {sessionSummary.players
+                {[...(sessionSummary.players || [])]
                   .sort((a, b) => b.finalChips - a.finalChips)
                   .map(p => (
                   <div key={p.seatId} className={`${styles.inlineSummaryRow} ${p.busted ? styles.bustedRow : ''}`}>

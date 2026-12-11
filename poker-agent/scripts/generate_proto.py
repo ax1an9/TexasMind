@@ -5,12 +5,27 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parents[1]
-PROTO = ROOT / "proto" / "poker_agent.proto"
-OUT = ROOT / "src" / "poker_agent" / "grpc" / "generated"
+AGENT_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = AGENT_ROOT.parent
+CANDIDATE_PROTOS = [
+    REPO_ROOT / "poker-common" / "src" / "main" / "proto" / "poker_agent.proto",
+    AGENT_ROOT / "proto" / "poker_agent.proto",
+]
+OUT = AGENT_ROOT / "src" / "poker_agent" / "grpc" / "generated"
+
+
+def resolve_proto() -> Path:
+    for candidate in CANDIDATE_PROTOS:
+        if candidate.exists():
+            return candidate
+    raise FileNotFoundError(
+        "Could not locate poker_agent.proto in any expected location: "
+        + ", ".join(str(p) for p in CANDIDATE_PROTOS)
+    )
 
 
 def main() -> int:
+    proto = resolve_proto()
     OUT.mkdir(parents=True, exist_ok=True)
     try:
         from grpc_tools import protoc  # type: ignore
@@ -19,19 +34,22 @@ def main() -> int:
             sys.executable,
             "-m",
             "grpc_tools.protoc",
-            f"-I{PROTO.parent}",
+            f"-I{proto.parent}",
             f"--python_out={OUT}",
             f"--grpc_python_out={OUT}",
-            str(PROTO),
+            str(proto),
         ]
-        return subprocess.call(command)
+        result = subprocess.call(command)
+        if result == 0:
+            _rewrite_generated_imports()
+        return result
 
     args = [
         "grpc_tools.protoc",
-        f"-I{PROTO.parent}",
+        f"-I{proto.parent}",
         f"--python_out={OUT}",
         f"--grpc_python_out={OUT}",
-        str(PROTO),
+        str(proto),
     ]
     result = protoc.main(args)
     if result == 0:

@@ -5,4 +5,5 @@ import lombok.Data;
 @Data
 public class PlayerStatsRequest {
     private String playerId;
+    private String window;
 }

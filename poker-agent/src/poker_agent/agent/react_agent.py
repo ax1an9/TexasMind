@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from importlib import import_module
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -21,10 +23,12 @@ from .prompt_builder import PromptBuilder
 
 log = logging.getLogger(__name__)
 
+_UNEXPANDED_VAR_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
+
 
 @dataclass
 class PokerReactAgent:
-    """LangChain ReAct poker agent with a heuristic fallback."""
+    """Stateless LangChain ReAct poker agent with bounded timeout and heuristic fallback."""
 
     config: AgentConfig
 
@@ -46,10 +50,11 @@ class PokerReactAgent:
         board = [f"{c.rank.value}{c.suit.value[0]}" for c in decision_request.game_state.board]
         log.info("[DECIDE] game=%s seat=%s phase=%s hole=%s board=%s", game_id, seat_id, phase, hole_cards, board)
 
+        # Stateless inference (ADR-002): rely solely on request-scoped state and action history
         prompt = self.prompt_builder.build_player_prompt(
             game_state=decision_request.game_state,
             legal_actions=decision_request.legal_actions,
-            memory_context=self.memory.get_context(),
+            memory_context="",
         )
         result = await self._execute(prompt, decision_request)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -66,15 +71,13 @@ class PokerReactAgent:
             action.execution_path, action.confidence, action.decision_latency_ms,
         )
         log.debug("[DECIDE] raw_output:\n%s", action.raw_output)
-
-        self.memory.record_decision(decision_request.game_state, action, result["output"])
         return action
 
     async def advise(self, decision_request: DecisionRequest) -> HintResult:
         prompt = self.prompt_builder.build_advisor_prompt(
             game_state=decision_request.game_state,
             legal_actions=decision_request.legal_actions,
-            memory_context=self.memory.get_context(),
+            memory_context="",
         )
         result = await self._execute(prompt, decision_request)
         action = self.output_parser.parse(result["output"], decision_request.legal_actions)
@@ -85,13 +88,28 @@ class PokerReactAgent:
             details={"output": result["output"]},
         )
 
+    def _resolve_api_key(self, provider: str) -> str | None:
+        raw_key = self.config.llm.api_key
+        if raw_key and not _UNEXPANDED_VAR_RE.match(raw_key.strip()):
+            return raw_key.strip()
+        if provider == "openai":
+            return os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        if provider == "anthropic":
+            return os.environ.get("LLM_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+        return os.environ.get("LLM_API_KEY")
+
     def _create_llm(self) -> Any:
         provider = self.config.llm.provider
-        api_key = self.config.llm.api_key or os.environ.get("OPENAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+        api_key = self._resolve_api_key(provider)
         base_url = self.config.llm.base_url
-        if api_key is None:
-            log.warning("[LLM] No API key configured, LLM disabled")
+        if base_url and _UNEXPANDED_VAR_RE.match(base_url.strip()):
+            base_url = None
+
+        if not api_key:
+            log.warning("[LLM] No API key configured for provider=%s, LLM disabled", provider)
             return None
+
+        timeout_s = max(1.0, self.config.timeout_ms / 1000.0)
         try:
             if provider == "openai":
                 module = import_module("langchain_openai")
@@ -101,6 +119,8 @@ class PokerReactAgent:
                     temperature=self.config.llm.temperature,
                     max_tokens=self.config.llm.max_tokens,
                     api_key=api_key,
+                    timeout=timeout_s,
+                    max_retries=1,
                 )
                 if base_url:
                     kwargs["base_url"] = base_url
@@ -114,6 +134,8 @@ class PokerReactAgent:
                     temperature=self.config.llm.temperature,
                     max_tokens=self.config.llm.max_tokens,
                     api_key=api_key,
+                    timeout=timeout_s,
+                    max_retries=1,
                 )
                 if base_url:
                     kwargs["base_url"] = base_url
@@ -152,42 +174,38 @@ class PokerReactAgent:
 
         try:
             from langchain.agents import create_agent
-            agent = create_agent(self.llm, langchain_tools, system_prompt="You are a Texas Hold'em ReAct agent. Use tools to evaluate hands, calculate pot odds, and analyze opponents. Think step by step, then give your final action.")
+            agent = create_agent(
+                self.llm,
+                langchain_tools,
+                system_prompt=(
+                    "You are a Texas Hold'em ReAct agent. Use tools to evaluate hands, "
+                    "calculate pot odds, and analyze opponents. Think step by step, then "
+                    "output 'Final Answer: <ACTION> [AMOUNT]'."
+                ),
+            )
             log.info("[EXECUTOR] Agent created successfully via langchain.agents.create_agent")
             return agent
         except Exception as e:
             log.warning("[EXECUTOR] Failed to create agent: %s", e, exc_info=True)
             return None
 
-    def _build_langchain_prompt(self):
-        try:
-            module = import_module("langchain_core.prompts")
-            prompt_template_cls = getattr(module, "PromptTemplate")
-        except ImportError:
-            return None
-
-        template = """
-You are a Texas Hold'em ReAct agent.
-
-Use these tools when useful:
-{tools}
-
-Tool names: {tool_names}
-
-Question:
-{input}
-
-{agent_scratchpad}
-""".strip()
-        return prompt_template_cls.from_template(template)
+    def _effective_timeout_seconds(self, decision_request: DecisionRequest) -> float:
+        timeout_ms = self.config.timeout_ms
+        if decision_request.timing and decision_request.timing.max_think_time_ms > 0:
+            # Leave a small buffer for heuristic fallback before the gRPC deadline fires
+            budget_ms = max(500, decision_request.timing.max_think_time_ms - 500)
+            timeout_ms = min(timeout_ms, budget_ms)
+        return max(0.5, timeout_ms / 1000.0)
 
     async def _execute(self, prompt: str, decision_request: DecisionRequest) -> dict[str, Any]:
         if self.agent_executor is None:
             log.info("[EXECUTE] No LLM executor available (llm=%s), using heuristic", "None" if self.llm is None else "ok")
         else:
+            timeout_s = self._effective_timeout_seconds(decision_request)
             try:
-                result = await self.agent_executor.ainvoke(
-                    {"messages": [("user", prompt)]}
+                result = await asyncio.wait_for(
+                    self.agent_executor.ainvoke({"messages": [("user", prompt)]}),
+                    timeout=timeout_s,
                 )
                 if isinstance(result, dict):
                     messages = result.get("messages", [])
@@ -197,8 +215,9 @@ Question:
                     else:
                         output = str(result)
                     log.info("[EXECUTE] LLM path succeeded, output length=%d", len(output))
-                    log.debug("[EXECUTE] LLM output:\n%s", output)
                     return {"output": output, "confidence": 0.7, "execution_path": "llm"}
+            except asyncio.TimeoutError:
+                log.warning("[EXECUTE] LLM timed out after %.2fs, falling back to heuristic", timeout_s)
             except Exception as e:
                 log.warning("[EXECUTE] LLM path failed, falling back to heuristic: %s", e, exc_info=True)
         result = self._heuristic_execute(decision_request)
@@ -241,14 +260,15 @@ Question:
         legal_actions: list[LegalAction],
     ) -> ActionType:
         available = {action.type for action in legal_actions if action.is_available}
-        if strength >= 0.75 and ActionType.RAISE in available:
+        if strength >= 0.72 and ActionType.RAISE in available:
             return ActionType.RAISE
-        if strength >= 0.55 and ActionType.BET in available:
+        if strength >= 0.58 and ActionType.BET in available:
             return ActionType.BET
-        if required_equity <= 0.35 and ActionType.CALL in available:
-            return ActionType.CALL
         if ActionType.CHECK in available:
             return ActionType.CHECK
+        # Facing a bet: fold weak hands that do not meet pot odds
+        if strength < max(0.25, required_equity * 0.85) and ActionType.FOLD in available:
+            return ActionType.FOLD
         if ActionType.CALL in available:
             return ActionType.CALL
         if ActionType.FOLD in available:

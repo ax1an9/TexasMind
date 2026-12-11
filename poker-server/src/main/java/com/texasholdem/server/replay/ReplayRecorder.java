@@ -17,7 +17,7 @@ public class ReplayRecorder {
     }
 
     public void onHandStarted(String sessionId, String roomId, int handNumber,
-                               GameState state, Map<String, PlayerConnection> connections) {
+                              GameState state, Map<String, PlayerConnection> connections) {
         sessions.computeIfAbsent(sessionId, id -> {
             GameSessionRecord record = new GameSessionRecord();
             record.setSessionId(id);
@@ -40,7 +40,6 @@ public class ReplayRecorder {
         hand.setHandNumber(handNumber);
         hand.setStartTime(java.time.Instant.now().toString());
 
-        // Record hole cards
         Map<String, List<String>> holeCards = new HashMap<>();
         for (PlayerState p : state.getPlayers()) {
             holeCards.put(p.getSeatId(), p.getHoleCards().stream()
@@ -51,49 +50,66 @@ public class ReplayRecorder {
 
         hand.setDealerSeatId(state.getPlayers().get(state.getDealerPosition()).getSeatId());
         hand.setActions(new ArrayList<>());
-        session.getHands().add(hand);
+        synchronized (session) {
+            session.getHands().add(hand);
+        }
     }
 
-    public void onActionTaken(String sessionId, int handNumber, Action action, GamePhase phase) {
+    public void onActionTaken(String sessionId, int handNumber, Action action, GamePhase fallbackPhase) {
         GameSessionRecord session = sessions.get(sessionId);
         if (session == null) return;
 
-        HandRecord hand = session.getHands().stream()
-                .filter(h -> h.getHandNumber() == handNumber)
-                .findFirst().orElse(null);
-        if (hand == null) return;
+        synchronized (session) {
+            HandRecord hand = findHand(session, handNumber);
+            if (hand == null) return;
 
-        ActionRecord ar = new ActionRecord();
-        ar.setSeatId(action.getPlayerId());
-        ar.setActionType(action.getType().name());
-        ar.setAmount(action.getAmount());
-        ar.setPhase(phase.name());
-        ar.setTimestampMs(System.currentTimeMillis());
-        hand.getActions().add(ar);
+            GamePhase recordedPhase = action.getPhase() != null ? action.getPhase() : fallbackPhase;
+            ActionRecord ar = new ActionRecord();
+            ar.setSeatId(action.getPlayerId());
+            ar.setActionType(action.getType().name());
+            ar.setAmount(action.getAmount());
+            ar.setPhase(recordedPhase.name());
+            ar.setTimestampMs(System.currentTimeMillis());
+            hand.getActions().add(ar);
+        }
     }
 
     public void onHandCompleted(String sessionId, int handNumber, GameState state,
-                                 Map<String, Integer> finalChips) {
+                                Map<String, Integer> finalChips, int totalPot) {
         GameSessionRecord session = sessions.get(sessionId);
         if (session == null) return;
 
-        HandRecord hand = session.getHands().stream()
-                .filter(h -> h.getHandNumber() == handNumber)
-                .findFirst().orElse(null);
-        if (hand == null) return;
+        HandRecord hand;
+        synchronized (session) {
+            hand = findHand(session, handNumber);
+            if (hand == null) return;
 
-        hand.setEndTime(java.time.Instant.now().toString());
-        hand.setTotalPot(state.getPot().getTotalPot());
+            hand.setEndTime(java.time.Instant.now().toString());
+            hand.setTotalPot(totalPot);
 
-        // Record board
-        hand.setBoard(state.getBoard().stream()
-                .map(c -> c.getRank().getValue() + c.getSuit().name().substring(0, 1))
-                .collect(java.util.stream.Collectors.toList()));
+            hand.setBoard(state.getBoard().stream()
+                    .map(c -> c.getRank().getValue() + c.getSuit().name().substring(0, 1))
+                    .collect(java.util.stream.Collectors.toList()));
 
-        // Record final chips
-        session.setFinalChips(finalChips);
-        session.setEndTime(java.time.Instant.now().toString());
+            session.setFinalChips(finalChips);
+            session.setEndTime(java.time.Instant.now().toString());
+        }
 
         replayStore.saveHand(sessionId, hand);
+    }
+
+    public void onSessionEnded(String sessionId) {
+        if (sessionId != null) {
+            sessions.remove(sessionId);
+        }
+    }
+
+    private HandRecord findHand(GameSessionRecord session, int handNumber) {
+        for (HandRecord h : session.getHands()) {
+            if (h.getHandNumber() == handNumber) {
+                return h;
+            }
+        }
+        return null;
     }
 }

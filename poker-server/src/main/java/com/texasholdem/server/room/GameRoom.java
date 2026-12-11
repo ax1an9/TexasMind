@@ -8,20 +8,22 @@ import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.*;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
-import com.texasholdem.server.stats.PlayerStatsService;
 import com.texasholdem.server.service.GameStateProjection;
 import com.texasholdem.server.session.PlayerConnection;
+import com.texasholdem.server.stats.PlayerStatsService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.stream.Collectors;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.function.Consumer;
 
 public class GameRoom {
     private static final Logger log = LoggerFactory.getLogger(GameRoom.class);
+    private static final long HUMAN_TURN_TIMEOUT_MS = 30000L;
+    private static final long AI_THINK_DELAY_MS = 500L;
+
     private final String roomId;
     private final String name;
     private final GameConfig gameConfig;
@@ -37,9 +39,12 @@ public class GameRoom {
     private final ReplayRecorder replayRecorder;
     private final PlayerStatsService statsService;
     private final ExecutorService aiExecutor;
+    private final ExecutorService ioExecutor;
+    private final ScheduledExecutorService turnScheduler;
+    private final Consumer<String> onRoomClosed;
 
     private GameState currentGameState;
-    private RoomStatus status = RoomStatus.WAITING;
+    private volatile RoomStatus status = RoomStatus.WAITING;
     private int dealerPosition = 0;
     private int handNumber = 0;
     private long sessionStartTime;
@@ -48,11 +53,15 @@ public class GameRoom {
     private Map<String, Integer> startingChipsThisHand = new HashMap<>();
     private Map<String, Integer> sessionStartingChips = new HashMap<>();
     private int lastPotAmount = 0;
+    private ScheduledFuture<?> pendingTurnTask;
 
     public GameRoom(String roomId, String name, GameConfig gameConfig,
                     BroadcastService broadcastService, ReplayRecorder replayRecorder,
                     PlayerStatsService statsService,
-                    BuiltinAgent simpleAgent, BuiltinAgent grpcAgent) {
+                    BuiltinAgent simpleAgent, BuiltinAgent grpcAgent,
+                    ExecutorService aiExecutor, ExecutorService ioExecutor,
+                    ScheduledExecutorService turnScheduler,
+                    Consumer<String> onRoomClosed) {
         this.roomId = roomId;
         this.name = name;
         this.gameConfig = gameConfig;
@@ -61,7 +70,10 @@ public class GameRoom {
         this.statsService = statsService;
         this.simpleAgent = simpleAgent;
         this.grpcAgent = grpcAgent;
-        this.aiExecutor = Executors.newCachedThreadPool();
+        this.aiExecutor = aiExecutor;
+        this.ioExecutor = ioExecutor;
+        this.turnScheduler = turnScheduler;
+        this.onRoomClosed = onRoomClosed;
     }
 
     public boolean join(PlayerConnection connection) {
@@ -74,13 +86,11 @@ public class GameRoom {
             connections.put(connection.getUserId(), connection);
             playerChips.put(connection.getUserId(), gameConfig.getStartingChips());
 
-            // First human player becomes host and is auto-ready
             if (hostId == null && !connection.isAiAgent()) {
                 hostId = connection.getUserId();
                 readyPlayers.add(connection.getUserId());
             }
 
-            // Bots are auto-ready
             if (connection.isAiAgent()) {
                 readyPlayers.add(connection.getUserId());
             }
@@ -93,14 +103,25 @@ public class GameRoom {
     }
 
     public boolean removePlayer(String userId) {
+        boolean closed = false;
+        String closedSessionId = null;
+
         lock.lock();
         try {
             if (!connections.containsKey(userId)) return false;
+
+            // If a player leaves mid-hand while it is their turn, fold them first so the hand does not stall
+            if (status == RoomStatus.PLAYING && currentGameState != null) {
+                PlayerState current = currentGameState.getCurrentPlayer();
+                if (current != null && current.getSeatId().equals(userId)) {
+                    applyActionInternal(userId, new FoldAction(userId));
+                }
+            }
+
             connections.remove(userId);
             playerChips.remove(userId);
             readyPlayers.remove(userId);
 
-            // Transfer host if needed
             if (userId.equals(hostId)) {
                 hostId = connections.entrySet().stream()
                         .filter(e -> !e.getValue().isAiAgent())
@@ -109,18 +130,29 @@ public class GameRoom {
                         .orElse(null);
             }
 
-            // Close room only when no human players remain
             long humanCount = connections.values().stream().filter(c -> !c.isAiAgent()).count();
             if (humanCount == 0) {
+                cancelPendingTurnTask();
                 connections.clear();
                 status = RoomStatus.CLOSED;
+                closed = true;
+                closedSessionId = sessionId;
             }
 
             broadcastRoomState();
-            return true;
         } finally {
             lock.unlock();
         }
+
+        if (closed) {
+            if (replayRecorder != null && closedSessionId != null) {
+                replayRecorder.onSessionEnded(closedSessionId);
+            }
+            if (onRoomClosed != null) {
+                onRoomClosed.accept(roomId);
+            }
+        }
+        return true;
     }
 
     public void setReady(String userId, boolean ready) {
@@ -201,23 +233,20 @@ public class GameRoom {
         lock.lock();
         try {
             if (!requestedBy.equals(hostId)) return;
-            if (status == RoomStatus.CLOSED) return;
+            if (status == RoomStatus.CLOSED || status == RoomStatus.PLAYING) return;
             if (connections.size() < 2) return;
 
-            // Check all non-bot players are ready
             for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
                 if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
-                    return; // Not everyone is ready
+                    return;
                 }
             }
 
-            // Reset game over state
             if (status == RoomStatus.GAME_OVER) {
                 status = RoomStatus.WAITING;
                 handNumber = 0;
                 dealerPosition = 0;
                 sessionStartingChips.clear();
-                // Reset chips for everyone
                 for (String pid : playerChips.keySet()) {
                     playerChips.put(pid, gameConfig.getStartingChips());
                 }
@@ -228,9 +257,7 @@ public class GameRoom {
                 sessionId = roomId + "_" + System.currentTimeMillis();
                 sessionStartTime = System.currentTimeMillis();
                 sessionStartingChips.clear();
-                for (Map.Entry<String, Integer> entry : playerChips.entrySet()) {
-                    sessionStartingChips.put(entry.getKey(), entry.getValue());
-                }
+                sessionStartingChips.putAll(playerChips);
             }
 
             List<PlayerState> seats = new ArrayList<>();
@@ -248,49 +275,15 @@ public class GameRoom {
             status = RoomStatus.PLAYING;
 
             if (replayRecorder != null) {
-                replayRecorder.onHandStarted(sessionId, roomId, handNumber, currentGameState, connections);
-            }
-
-            broadcastGameState();
-            handleCurrentPlayer();
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    public void applyAction(String userId, Action action) {
-        lock.lock();
-        try {
-            if (currentGameState == null || status != RoomStatus.PLAYING) return;
-
-            PlayerState current = currentGameState.getCurrentPlayer();
-            if (current == null || !current.getSeatId().equals(userId)) return;
-
-            try {
-                currentGameState = engine.applyAction(currentGameState, action);
-                if (currentGameState.getPhase() != GamePhase.SETTLED) {
-                    lastPotAmount = currentGameState.getPot().getTotalPot();
-                }
-                if (currentGameState.getPhase() == GamePhase.SETTLED) {
-                    int total = 0;
-                    for (PlayerState p : currentGameState.getPlayers()) {
-                        total += startingChipsThisHand.getOrDefault(p.getSeatId(), 0) - p.getChips();
-                    }
-                    lastPotAmount = total;
-                }
-            } catch (IllegalArgumentException | IllegalStateException e) {
-                broadcastService.sendToUser(userId, "/queue/error",
-                        new ErrorMessage(e.getMessage(), "INVALID_ACTION"));
-                return;
-            }
-
-            if (replayRecorder != null) {
-                replayRecorder.onActionTaken(sessionId, handNumber, action, currentGameState.getPhase());
+                replayRecorder.onHandStarted(sessionId, roomId, handNumber, currentGameState,
+                        new LinkedHashMap<>(connections));
             }
 
             if (currentGameState.getPhase() == GamePhase.SETTLED) {
+                lastPotAmount = computeSettledPot(currentGameState);
                 handleSettled();
             } else {
+                lastPotAmount = currentGameState.getPot().getTotalPot();
                 broadcastGameState();
                 handleCurrentPlayer();
             }
@@ -299,47 +292,116 @@ public class GameRoom {
         }
     }
 
-    public HintResult getHint(String userId) {
+    public void applyAction(String userId, Action action) {
         lock.lock();
         try {
-            if (currentGameState == null) return null;
-            PlayerState self = currentGameState.getPlayers().stream()
-                    .filter(p -> p.getSeatId().equals(userId))
-                    .findFirst().orElse(null);
-            if (self == null) return null;
-            return hintAdvisor.analyze(currentGameState, self);
+            applyActionInternal(userId, action);
         } finally {
             lock.unlock();
         }
     }
 
-    private void handleSettled() {
-        status = RoomStatus.WAITING;
-        // All players stay ready between hands — host can start next round immediately
+    private void applyActionInternal(String userId, Action action) {
+        if (currentGameState == null || status != RoomStatus.PLAYING) return;
 
-        Map<String, Integer> finalChips = new HashMap<>();
-        for (PlayerState p : currentGameState.getPlayers()) {
+        PlayerState current = currentGameState.getCurrentPlayer();
+        if (current == null || !current.getSeatId().equals(userId)) return;
+
+        cancelPendingTurnTask();
+
+        try {
+            currentGameState = engine.applyAction(currentGameState, action);
+            if (currentGameState.getPhase() != GamePhase.SETTLED) {
+                lastPotAmount = currentGameState.getPot().getTotalPot();
+            } else {
+                lastPotAmount = computeSettledPot(currentGameState);
+            }
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            broadcastService.sendToUser(userId, "/queue/error",
+                    new ErrorMessage(e.getMessage(), "INVALID_ACTION"));
+            // Re-arm turn timeout for the human player after an invalid action
+            handleCurrentPlayer();
+            return;
+        }
+
+        if (replayRecorder != null) {
+            replayRecorder.onActionTaken(sessionId, handNumber, action, currentGameState.getPhase());
+        }
+
+        if (currentGameState.getPhase() == GamePhase.SETTLED) {
+            handleSettled();
+        } else {
+            broadcastGameState();
+            handleCurrentPlayer();
+        }
+    }
+
+    private int computeSettledPot(GameState settledState) {
+        int totalContributed = 0;
+        for (PlayerState p : settledState.getPlayers()) {
+            totalContributed += p.getTotalContribution();
+        }
+        return totalContributed;
+    }
+
+    public HintResult getHint(String userId) {
+        GameState snapshot;
+        PlayerState self;
+        lock.lock();
+        try {
+            if (currentGameState == null) return null;
+            snapshot = currentGameState;
+            self = snapshot.getPlayers().stream()
+                    .filter(p -> p.getSeatId().equals(userId))
+                    .findFirst().orElse(null);
+            if (self == null) return null;
+        } finally {
+            lock.unlock();
+        }
+        return hintAdvisor.analyze(snapshot, self);
+    }
+
+    private void handleSettled() {
+        cancelPendingTurnTask();
+        status = RoomStatus.WAITING;
+
+        final GameState settledSnapshot = currentGameState;
+        final String handSessionId = sessionId;
+        final int settledHandNumber = handNumber;
+        final int settledPot = lastPotAmount;
+        final Map<String, Integer> finalChips = new HashMap<>();
+        final Map<String, Integer> startingSnapshot = new HashMap<>(startingChipsThisHand);
+        final Map<String, PlayerConnection> connectionsSnapshot = new LinkedHashMap<>(connections);
+
+        for (PlayerState p : settledSnapshot.getPlayers()) {
             playerChips.put(p.getSeatId(), p.getChips());
             finalChips.put(p.getSeatId(), p.getChips());
         }
 
-        if (replayRecorder != null) {
-            replayRecorder.onHandCompleted(sessionId, handNumber, currentGameState, finalChips);
-        }
-
-        if (statsService != null) {
-            try {
-                statsService.processHand(sessionId, handNumber, currentGameState, connections);
-            } catch (Exception e) {
-                log.warn("Failed to process player stats: {}", e.getMessage());
+        // Perform replay disk write and MongoDB stats persistence outside lock on ioExecutor
+        ioExecutor.submit(() -> {
+            if (replayRecorder != null) {
+                try {
+                    replayRecorder.onHandCompleted(handSessionId, settledHandNumber, settledSnapshot, finalChips, settledPot);
+                } catch (Exception e) {
+                    log.warn("Failed to record hand replay: {}", e.getMessage());
+                }
             }
-        }
+            if (statsService != null) {
+                try {
+                    statsService.processHand(handSessionId, settledHandNumber, settledSnapshot,
+                            connectionsSnapshot, startingSnapshot);
+                } catch (Exception e) {
+                    log.warn("Failed to process player stats: {}", e.getMessage());
+                }
+            }
+        });
 
         broadcastGameState();
         broadcastGameResult();
 
         boolean anyBusted = false;
-        for (PlayerState p : currentGameState.getPlayers()) {
+        for (PlayerState p : settledSnapshot.getPlayers()) {
             if (p.getChips() <= 0 && connections.containsKey(p.getSeatId())) {
                 log.info("Player {} busted with {} chips", p.getSeatId(), p.getChips());
                 anyBusted = true;
@@ -349,7 +411,7 @@ public class GameRoom {
         if (anyBusted) {
             status = RoomStatus.GAME_OVER;
             broadcastSessionSummary();
-        } else {
+        } else if (!connections.isEmpty()) {
             dealerPosition = (dealerPosition + 1) % connections.size();
         }
 
@@ -362,16 +424,26 @@ public class GameRoom {
     }
 
     public void sendRoomStateToUser(String userId) {
-        RoomStateMessage msg = buildRoomStateMessage();
-        broadcastService.sendToUser(userId, "/queue/room-state", msg);
+        lock.lock();
+        try {
+            RoomStateMessage msg = buildRoomStateMessage();
+            broadcastService.sendToUser(userId, "/queue/room-state", msg);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void fillRoomCreatedMessage(RoomCreatedMessage msg) {
-        RoomStateMessage state = buildRoomStateMessage();
-        msg.setHostId(state.getHostId());
-        msg.setPlayers(state.getPlayers());
-        msg.setCanStart(state.isCanStart());
-        msg.setMaxPlayers(state.getMaxPlayers());
+        lock.lock();
+        try {
+            RoomStateMessage state = buildRoomStateMessage();
+            msg.setHostId(state.getHostId());
+            msg.setPlayers(state.getPlayers());
+            msg.setCanStart(state.isCanStart());
+            msg.setMaxPlayers(state.getMaxPlayers());
+        } finally {
+            lock.unlock();
+        }
     }
 
     private RoomStateMessage buildRoomStateMessage() {
@@ -462,23 +534,66 @@ public class GameRoom {
     }
 
     private void handleCurrentPlayer() {
+        if (currentGameState == null || status != RoomStatus.PLAYING) return;
         PlayerState current = currentGameState.getCurrentPlayer();
         if (current == null) return;
 
-        PlayerConnection conn = connections.get(current.getSeatId());
-        if (conn != null && conn.isAiAgent()) {
-            BuiltinAgent agent = selectAgent(conn);
-            aiExecutor.submit(() -> {
-                try { Thread.sleep(500); } catch (InterruptedException ignored) {}
-                Action aiAction = agent.decide(currentGameState, current);
-                applyAction(current.getSeatId(), aiAction);
-            });
-        } else if (conn != null) {
+        final String seatId = current.getSeatId();
+        final int expectedHand = handNumber;
+        final GameState stateSnapshot = currentGameState;
+        PlayerConnection conn = connections.get(seatId);
+
+        if (conn == null) {
+            // Disconnected seat still present in GameState — auto-fold to keep hand moving
+            applyActionInternal(seatId, new FoldAction(seatId));
+            return;
+        }
+
+        if (conn.isAiAgent()) {
+            final BuiltinAgent agent = selectAgent(conn);
+            final String scopedGameId = roomId + ":" + seatId;
+            pendingTurnTask = turnScheduler.schedule(() -> aiExecutor.submit(() -> {
+                Action aiAction = agent.decide(scopedGameId, stateSnapshot, current);
+                applyActionIfCurrent(expectedHand, seatId, aiAction);
+            }), AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
+        } else {
             ActionRequiredMessage msg = new ActionRequiredMessage();
             msg.setGameId(roomId + "_" + handNumber);
-            msg.setSeatId(current.getSeatId());
-            msg.setTimeLimitMs(30000);
-            broadcastService.sendToUser(current.getSeatId(), "/queue/action-required", msg);
+            msg.setSeatId(seatId);
+            msg.setTimeLimitMs((int) HUMAN_TURN_TIMEOUT_MS);
+            broadcastService.sendToUser(seatId, "/queue/action-required", msg);
+
+            pendingTurnTask = turnScheduler.schedule(() -> {
+                Action fallbackAction = (current.getRoundContribution() == stateSnapshot.getCurrentBet())
+                        ? new CheckAction(seatId)
+                        : new FoldAction(seatId);
+                log.info("Room {} hand {} player {} timed out; applying {}",
+                        roomId, expectedHand, seatId, fallbackAction.getType());
+                applyActionIfCurrent(expectedHand, seatId, fallbackAction);
+            }, HUMAN_TURN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action) {
+        lock.lock();
+        try {
+            if (status != RoomStatus.PLAYING || currentGameState == null || handNumber != expectedHand) {
+                return;
+            }
+            PlayerState current = currentGameState.getCurrentPlayer();
+            if (current == null || !current.getSeatId().equals(expectedSeatId)) {
+                return;
+            }
+            applyActionInternal(expectedSeatId, action);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void cancelPendingTurnTask() {
+        if (pendingTurnTask != null) {
+            pendingTurnTask.cancel(false);
+            pendingTurnTask = null;
         }
     }
 
