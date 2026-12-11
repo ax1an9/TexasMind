@@ -1,8 +1,13 @@
 :root {
-  --bg-canvas: #080b10;
-  --bg-ambient: radial-gradient(ellipse 68% 45% at 50% 0%, rgba(16, 78, 56, 0.34), transparent 72%), #080b10;
-  --surface-1: rgba(16, 22, 30, 0.84);
-  --surface-2: rgba(22, 30, 41, 0.9);
+  --bg-canvas: #070b0f;
+  --bg-ambient:
+    radial-gradient(ellipse 58% 44% at 50% -4%, rgba(34, 150, 108, 0.34) 0%, rgba(17, 94, 68, 0.18) 38%, transparent 74%),
+    radial-gradient(ellipse 36% 24% at 50% 6%, rgba(229, 192, 110, 0.08) 0%, transparent 70%),
+    radial-gradient(circle at 14% 88%, rgba(20, 74, 96, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 88% 85%, rgba(16, 72, 56, 0.14) 0%, transparent 45%),
+    linear-gradient(180deg, #091015 0%, #070a0f 55%, #06090d 100%);
+  --surface-1: rgba(15, 22, 30, 0.78);
+  --surface-2: rgba(21, 30, 41, 0.86);
   --surface-hover: rgba(30, 41, 56, 0.92);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.15);
@@ -46,7 +51,8 @@
 
 html, body, #root {
   height: 100%;
-  background: var(--bg-canvas);
+  background: var(--bg-ambient);
+  background-attachment: fixed;
   color: var(--text-primary);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
