@@ -176,10 +176,22 @@
 }
 
 .chipChanges {
-  display: flex;
-  gap: 10px;
-  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
+  line-height: 1.35;
+}
+
+.chipChanges > span {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
 }
 
 .positive { color: var(--emerald); font-weight: 600; }
@@ -386,20 +398,51 @@
 
 .inlineSummaryHeader, .inlineSummaryRow {
   display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr 1fr;
+  grid-template-columns: minmax(140px, 1.8fr) repeat(3, minmax(76px, 1fr));
+  align-items: center;
+  gap: 12px;
   font-size: 13px;
-  padding: 6px 8px;
+  line-height: 1.4;
+  padding: 9px 12px;
+}
+
+.inlineSummaryHeader > span:not(:first-child),
+.inlineSummaryRow > span:not(:first-child) {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .inlineSummaryHeader {
   color: var(--text-muted);
   font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.inlineSummaryRow {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.inlineSummaryRow:last-child {
+  border-bottom: none;
+}
+
 .bustedRow { opacity: 0.5; }
-.summaryName { font-weight: 600; }
+
+.summaryName {
+  font-weight: 600;
+  text-align: left;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 
 .playerSlot {
   display: flex;
