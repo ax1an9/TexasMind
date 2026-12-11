@@ -5,12 +5,12 @@ const SUIT_SYMBOLS = {
   SPADES: '♠',
 };
 
-// Refined 4-color pro poker palette (high contrast, soft on eyes over ivory paper)
+// Classic 2-color poker palette (refined crimson & deep charcoal)
 const SUIT_COLORS = {
   SPADES: '#171c26',
-  HEARTS: '#c92a3e',
-  DIAMONDS: '#1f63c7',
-  CLUBS: '#158050',
+  CLUBS: '#171c26',
+  HEARTS: '#c4273b',
+  DIAMONDS: '#c4273b',
 };
 
 const RANK_DISPLAY = {
