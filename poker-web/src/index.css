@@ -1,11 +1,11 @@
 :root {
   --bg-canvas: #070b0f;
   --bg-ambient:
-    radial-gradient(ellipse 58% 44% at 50% -4%, rgba(34, 150, 108, 0.34) 0%, rgba(17, 94, 68, 0.18) 38%, transparent 74%),
-    radial-gradient(ellipse 36% 24% at 50% 6%, rgba(229, 192, 110, 0.08) 0%, transparent 70%),
-    radial-gradient(circle at 14% 88%, rgba(20, 74, 96, 0.14) 0%, transparent 45%),
-    radial-gradient(circle at 88% 85%, rgba(16, 72, 56, 0.14) 0%, transparent 45%),
-    linear-gradient(180deg, #091015 0%, #070a0f 55%, #06090d 100%);
+    radial-gradient(ellipse 64% 46% at 50% 16%, rgba(28, 142, 100, 0.44) 0%, rgba(18, 92, 66, 0.26) 36%, rgba(10, 44, 34, 0.12) 60%, transparent 78%),
+    radial-gradient(ellipse 38% 24% at 50% 14%, rgba(229, 192, 110, 0.11) 0%, transparent 68%),
+    radial-gradient(circle at 12% 88%, rgba(22, 86, 110, 0.2) 0%, transparent 48%),
+    radial-gradient(circle at 88% 84%, rgba(20, 96, 72, 0.2) 0%, transparent 48%),
+    linear-gradient(180deg, #0b141a 0%, #080d12 55%, #06090d 100%);
   --surface-1: rgba(15, 22, 30, 0.78);
   --surface-2: rgba(21, 30, 41, 0.86);
   --surface-hover: rgba(30, 41, 56, 0.92);
