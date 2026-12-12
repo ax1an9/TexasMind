@@ -89,4 +89,46 @@ class HandAnalysisServiceTest {
         assertTrue(step2.getAiRecommendation().getMetrics().getEquity() > 0.85d,
                 "Top set of Aces on A-9-4 flop should have >85% equity");
     }
+
+    @Test
+    void reconstructsMultiwayHandCorrectlyEvenWhenStartingChipsOrderIsScrambled() {
+        Map<String, BuiltinAgent> map = new LinkedHashMap<>();
+        map.put("monte_carlo", new MonteCarloAgent(80, 0.45d, new Random(7L)));
+        AgentRegistry registry = new AgentRegistry(map, "monte_carlo");
+        HandAnalysisService service = new HandAnalysisService(registry);
+
+        HandRecord hand = new HandRecord();
+        hand.setHandNumber(1);
+        hand.setDealerSeatId("Jack");
+        hand.setSmallBlind(1);
+        hand.setBigBlind(2);
+
+        // Scrambled HashMap-style startingChips order (like legacy saved replays)
+        Map<String, Integer> scrambledChips = new LinkedHashMap<>();
+        scrambledChips.put("Bot_3", 200);
+        scrambledChips.put("Jack", 200);
+        scrambledChips.put("Bot_2", 200);
+        scrambledChips.put("Bot_1", 200);
+        hand.setStartingChips(scrambledChips);
+
+        // Exact seat order in holeCards: Jack (BTN), Bot_1 (SB), Bot_2 (BB), Bot_3 (UTG)
+        Map<String, List<String>> holes = new LinkedHashMap<>();
+        holes.put("Jack", Arrays.asList("14H", "3D"));
+        holes.put("Bot_1", Arrays.asList("12D", "12S"));
+        holes.put("Bot_2", Arrays.asList("12H", "6C"));
+        holes.put("Bot_3", Arrays.asList("11H", "13H"));
+        hand.setHoleCards(holes);
+        hand.setBoard(Arrays.asList("7D", "8D", "9D", "6S", "5H"));
+
+        ActionRecord a1 = new ActionRecord();
+        a1.setSeatId("Bot_3"); a1.setActionType("CALL"); a1.setPhase("PRE_FLOP");
+        ActionRecord a2 = new ActionRecord();
+        a2.setSeatId("Jack"); a2.setActionType("ALL_IN"); a2.setPhase("PRE_FLOP");
+
+        hand.setActions(Arrays.asList(a1, a2));
+
+        HandAnalysisResult res = service.analyzeHand("room_1_test", hand, "Jack", "monte_carlo");
+        assertEquals(1, res.getSteps().size(), "Should reconstruct seat order from holeCards and analyze Jack's shove");
+        assertTrue(res.getTotalEvLossBb() > 0.0d, "Open-shoving 100BB with A3o preflop should have positive EV loss");
+    }
 }

@@ -335,9 +335,11 @@ export default function Replay({ onBack }) {
                     <span className={styles.coachSummaryLabel}>
                       {t('common:coachReviewTitle')} ({analysis.targetSeatId})
                     </span>
-                    <span className={styles.coachSummaryMetric}>
-                      {t('common:coachTotalEvLoss')}: {Number(analysis.totalEvLossBb || 0).toFixed(2)} BB
-                    </span>
+                    {(analysis.steps || []).some((s) => s.evLossBb != null) && (
+                      <span className={styles.coachSummaryMetric}>
+                        {t('common:coachTotalEvLoss')}: {Number(analysis.totalEvLossBb || 0).toFixed(2)} BB
+                      </span>
+                    )}
                     <div className={styles.gradePills}>
                       {['BEST', 'GOOD', 'INACCURACY', 'MISTAKE'].map((g) => (
                         (analysis.gradeCounts?.[g] || 0) > 0 && (

@@ -236,11 +236,17 @@ public class HandAnalysisService {
     private GameState reconstructInitialState(HandRecord hand) {
         Map<String, Integer> startingChips = hand.getStartingChips();
         Map<String, List<String>> holeCardsMap = hand.getHoleCards();
-        if (startingChips == null || startingChips.size() < 2) {
+        // holeCards preserves the exact GameState.players() seat order (LinkedHashMap in ReplayRecorder),
+        // whereas legacy startingChips was serialized from a HashMap with arbitrary key order.
+        List<String> seatOrder;
+        if (holeCardsMap != null && holeCardsMap.size() >= 2) {
+            seatOrder = new ArrayList<>(holeCardsMap.keySet());
+        } else if (startingChips != null && startingChips.size() >= 2) {
+            seatOrder = new ArrayList<>(startingChips.keySet());
+        } else {
             return null;
         }
 
-        List<String> seatOrder = new ArrayList<>(startingChips.keySet());
         int n = seatOrder.size();
         int dealerPos = Math.max(0, seatOrder.indexOf(hand.getDealerSeatId()));
         int sb = hand.getSmallBlind() > 0 ? hand.getSmallBlind() : 5;

@@ -53,8 +53,8 @@ public class GameRoom {
     private long sessionStartTime;
     private String sessionId;
     private String hostId;
-    private Map<String, Integer> startingChipsThisHand = new HashMap<>();
-    private Map<String, Integer> sessionStartingChips = new HashMap<>();
+    private Map<String, Integer> startingChipsThisHand = new LinkedHashMap<>();
+    private Map<String, Integer> sessionStartingChips = new LinkedHashMap<>();
     private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
     private ScheduledFuture<?> pendingTurnTask;
