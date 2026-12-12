@@ -28,3 +28,9 @@ Previously, `UserInterceptor` trusted any raw `userId` STOMP header without auth
 
 - Prevents trivial nickname spoofing across STOMP and REST and keeps browser refreshes logged in via `localStorage`.
 - Unlocks complete post-hand review UI while preserving live hole-card privacy (only settled hands are persisted and queryable).
+
+## Follow-up Hardening (2026-12-12)
+
+- **Participant Isolation**: Enforced session-level and per-hand participant checks on all `/api/replays/*` endpoints (returning `403 Forbidden` to non-participants) and merged mid-session joiners into `GameSessionRecord.players`.
+- **On-Demand AI Coach Analysis**: Added `GET /api/replays/sessions/{sessionId}/hands/{handNumber}/analyze` backed by `HandAnalysisService` (reconstructing seat order from `holeCards`, sanitizing via `GameStateSanitizer`, locked to caller's own seat, bounded by LRU cache + concurrency semaphore).
+- **Known Trade-off**: Because authentication remains nickname-only without passwords for demo usability, an offline nickname can be reclaimed by another browser; production deployments should add password/PIN verification behind `AuthService`.

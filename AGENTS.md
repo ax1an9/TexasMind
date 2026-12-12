@@ -42,6 +42,8 @@ poker-web ──(STOMP/JSON)──► poker-server ──► poker-ai ──► 
 - **Lock discipline (`GameRoom`)**: While holding `GameRoom.lock`, perform only fast in-memory state transitions and immutable snapshot creation. **Never** call gRPC, MongoDB, disk I/O, or `Thread.sleep` while holding the lock.
 - **Async callback validation**: Asynchronous AI or timer callbacks must capture immutable `GameState` snapshots before releasing the lock, and re-verify `handNumber` and current actor after re-acquiring the lock.
 - **Hole-card privacy**: `GameStateProjection` must **never** expose non-viewer hole cards unless the hand genuinely reached showdown (`>= 2` non-folded players at `SHOWDOWN`/`SETTLED`).
+- **Replay access control**: `ReplayController` must enforce both session-level and per-hand participant isolation (`403 Forbidden` for non-participants) and lock `/analyze` to the authenticated caller's own seat (`userId`).
+- **Pure-domain AI invariant**: All non-LLM algorithms in `poker-ai` must depend solely on `poker-core` (zero MongoDB / opponent HUD exploitation coupling) and run on `GameStateSanitizer`-redacted snapshots.
 - **Action timeline accuracy**: Always serialize `action.getPhase()` (the phase when the action occurred), never overwrite it with the current `state.getPhase()`.
 - **Protobuf single source of truth**: Edit only `poker-common/src/main/proto/poker_agent.proto`. Generated Java/Python stubs are build artifacts and must not be hand-edited or committed.
 - **Python tool schema**: Every `PokerTool` in `poker-agent` must define an explicit Pydantic `args_schema` for reliable LangChain tool calling.
@@ -74,6 +76,7 @@ make check-boundaries   # Architecture & single .proto source check
 make test-java          # mvn verify -B
 make test-python        # uv sync --extra dev + generate_proto.py + pytest -v
 make test-web           # npm run lint && npm run build (run `make install-web` first if needed)
+make arena              # Run headless poker-core AgentArena benchmark (override ARENA_ARGS="...")
 make docker-up          # docker compose up -d --build
 make docker-smoke       # Run scripts/smoke_docker.sh (/health, :3000, gRPC Ping)
 make docker-down        # docker compose down

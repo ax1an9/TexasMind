@@ -35,12 +35,29 @@ Issues opaque session tokens via `POST /api/auth/login`, `GET /api/auth/me`, and
 - Prevents online nickname spoofing and duplicate sessions;
 - Persists login state in `localStorage` for seamless browser reloads.
 
-### Hand Replay Viewer
+### Multi-Algorithm Pure-Domain AI Opponents & Headless Arena
 
-Completed hands are atomically saved to `data/replays/{sessionId}/` (persisted in Docker via the `replay-data:/app/data` volume) and reviewed directly from the Lobby "Replays" page:
-- Browse past sessions and individual hands;
+Choose from **5 distinct AI opponent types** directly in the room waiting lobby — all non-LLM algorithms live in `poker-ai`, depend exclusively on `poker-core` (zero opponent HUD / MongoDB data-exploitation coupling), and run on sanitized hidden-information states (`GameStateSanitizer`):
+- **Simple (`simple`)**: Fast rule-based heuristic baseline;
+- **Monte Carlo (`monte_carlo`)**: Preflop chart + postflop Monte Carlo equity rollouts + board-texture dynamic sizing (`0.33x / 0.5x / 0.75x / 1.0x / 1.25x`), MDF fold-equity model, semi-bluffing (draws), and polarized bluffing;
+- **IS-MCTS (`mcts`)**: Determinized Information-Set Monte Carlo Tree Search with UCB1 and native draw/bluff-aware rollouts on `poker-core`'s immutable `GameEngine`;
+- **MCCFR GTO (`mccfr`)**: External-Sampling MCCFR self-play blueprint (6 abstract action slots + draw-aware bucketing) outputting Nash-approximate mixed strategies in `< 1 ms`;
+- **ReAct LLM (`react`)**: Stateless Python LangChain ReAct agent via gRPC with bounded-timeout heuristic fallback.
+
+All agents emit a **unified v2 decision telemetry schema** (`AgentDecision` with equity, pot odds, EV, simulations, candidate action probability/EV bars, and strategic intent `VALUE / SEMI_BLUFF / BLUFF / POT_CONTROL`), revealed only after hand settlement and in Replay.
+
+Run reproducible headless matchups directly against `poker-core` (with Duplicate Deals and per-hand chip conservation verification):
+```bash
+make arena ARENA_ARGS="--agents simple,monte_carlo,mcts,mccfr --hands 500 --seed 42"
+```
+
+### Hand Replay Viewer & AI Coach Analysis
+
+Completed hands are atomically saved to `data/replays/{sessionId}/` (persisted in Docker via the `replay-data:/app/data` volume) and reviewed directly from the Lobby "Replays" page (strictly isolated to sessions and hands the authenticated user participated in):
+- Browse your past sessions and individual hands;
 - Step backward/forward, play/pause, scrub timeline, and jump to any street action with progressive board reveals;
-- Toggle between **God View (all cards)** and **Self View (blind review)**.
+- Toggle between **God View (all cards)** and **Self View (blind review)**;
+- **AI Coach Review**: Click "AI Coach Review" with your choice of coach (`Monte Carlo`, `MCCFR GTO`, `IS-MCTS`) to reconstruct every decision point you played, grade each move (`Best / Good / Inaccuracy / Mistake`), inspect per-step EV loss, and compare your move against the AI's candidate distribution.
 
 ### Player Stats & Profile System
 
@@ -128,13 +145,18 @@ Pure game engine with zero framework dependencies.
 
 ### poker-ai
 
-AI agent implementations.
+Pure-domain AI algorithms, unified v2 telemetry, headless experiment arena, and gRPC bridge.
 
 | Class | Description |
 |-------|-------------|
-| `BuiltinAgent` | Interface: `Action decide(GameState, PlayerState)` |
-| `SimpleHoldemAgent` | Heuristic agent -- hand strength scoring (pair/suited/gap/high-card bonuses) |
-| `GrpcAgentBridge` | Delegates decisions to Python agent via gRPC, falls back to `SimpleHoldemAgent` on failure |
+| `BuiltinAgent` / `AgentDecision` | Unified interface (`decideWithMeta`) & v2 telemetry (`DecisionMetrics`, `CandidateAction`, `details`) |
+| `AgentRegistry` | Maps `simple`, `monte_carlo`, `mcts`, `mccfr`, `react` to live `BuiltinAgent` instances |
+| `MonteCarloAgent` | Monte Carlo equity + EV softmax + board-texture sizing (`BetSizingPolicy`) + pure-GTO bluffing |
+| `IsMctsAgent` | Determinized IS-MCTS with UCB1 and native draw/bluff-aware rollouts on `GameEngine` |
+| `MccfrTrainer` / `MccfrAgent` | External-Sampling MCCFR self-play blueprint & sub-millisecond Nash mixed-strategy inference |
+| `SimpleHoldemAgent` | Fast heuristic baseline agent |
+| `AgentArena` / `ArenaCli` | Headless `poker-core` benchmark runner (`make arena`) with Duplicate Deals & chip-conservation checks |
+| `GrpcAgentBridge` | Delegates decisions to Python ReAct agent via gRPC with local fallback |
 | `HintAdvisor` | Provides fold/call/raise hints to human players |
 
 ### poker-common

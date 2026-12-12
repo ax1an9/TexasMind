@@ -34,12 +34,29 @@ flowchart LR
 - 防止在线昵称被其他客户端顶号或冒充；
 - 登录态保存在 `localStorage`，页面刷新自动续期恢复连接。
 
-### 牌局回放查看器
+### 多算法纯领域 AI 对手 & 无头 Core 实验平台
 
-每手牌结算后自动原子落盘到 `data/replays/{sessionId}/`（Docker 挂载 `replay-data:/app/data` 卷），通过大厅右上角「牌局回放」进入交互式复盘页：
-- 支持按历史对局与手牌号切换；
+在房间等待区可直接选择 **5 种不同风格的 AI 对手**——所有非 LLM 算法均位于 `poker-ai`，仅依赖 `poker-core`（**严格零对手数据剥削 / 零 MongoDB 耦合**），并在决策前经 `GameStateSanitizer` 脱敏隐藏暗牌：
+- **Simple (`simple`)**：轻量启发式规则基准；
+- **Monte Carlo (`monte_carlo`)**：翻前 169 起手牌表 + 翻后 Monte Carlo 胜率采样 + 牌面质地动态尺度（`0.33x / 0.5x / 0.75x / 1.0x / 1.25x`）+ MDF 弃牌率模型 + 听牌半诈唬与极化纯诈唬；
+- **IS-MCTS (`mcts`)**：Determinized Information-Set MCTS（UCB1 + 听牌/诈唬感知 rollout），直接基于 `poker-core` 不可变 `GameEngine` 前瞻推演；
+- **MCCFR GTO (`mccfr`)**：External-Sampling MCCFR 自我博弈蓝图（6 动作抽象槽 + 听牌分桶），在线 `< 1 ms` 输出纳什近似混合策略；
+- **ReAct LLM (`react`)**：无状态 Python LangChain ReAct 代理（gRPC 通信 + 超时启发式降级）。
+
+全部算法统一输出 **v2 决策遥测结构**（`AgentDecision`：胜率、底池赔率、EV、采样次数、候选动作概率/EV 分布条与战略意图 `VALUE / SEMI_BLUFF / BLUFF / POT_CONTROL`），仅在局后结算与回放中透出。
+
+支持通过 `make arena` 直接驱动 `poker-core` 运行无头对局基准测试（支持 Duplicate Deal 同牌互换座位降方差与逐手筹码守恒断言）：
+```bash
+make arena ARENA_ARGS="--agents simple,monte_carlo,mcts,mccfr --hands 500 --seed 42"
+```
+
+### 牌局回放查看器 & AI 教练逐手复盘
+
+每手牌结算后自动原子落盘到 `data/replays/{sessionId}/`（Docker 挂载 `replay-data:/app/data` 卷），通过大厅右上角「牌局回放」进入交互式复盘页（严格按会话与单手参与者隔离，防越权访问他人对局）：
+- 支持按个人参与过的历史对局与手牌号切换；
 - 支持上一步 / 自动播放 / 下一步 / 进度滑块与动作时间线跳转，公共牌按街自动翻出；
-- 支持 **上帝视角（全部明牌）** 与 **盲测视角（仅看本人底牌）** 一键切换。
+- 支持 **上帝视角（全部明牌）** 与 **盲测视角（仅看本人底牌）** 一键切换；
+- **AI 视角复盘分析**：选择任意纯领域教练（`Monte Carlo` / `MCCFR GTO` / `IS-MCTS`）点击「AI 复盘分析」，后端按真实座位逐步重建牌局并脱敏评估你走过的每一步，给出四档评级（最佳 / 合理 / 偏差 / 失误）、EV 损失汇总与候选动作概率/EV 分布对比。
 
 ### 玩家数据统计与档案系统
 
@@ -125,15 +142,20 @@ texas/
 | `GameState` | 不可变游戏快照 -- 公共牌、玩家、底池、动作历史 |
 | `Action` 体系 | `FoldAction`、`CheckAction`、`CallAction`、`BetAction`、`RaiseAction`、`AllInAction` |
 
-### poker-ai -- AI 代理
+### poker-ai -- AI 代理与实验平台
 
-AI 代理实现。
+纯领域 AI 算法、统一 v2 决策遥测、无头对局实验引擎与 gRPC 桥接。
 
 | 类 | 说明 |
 |----|------|
-| `BuiltinAgent` | 接口：`Action decide(GameState, PlayerState)` |
-| `SimpleHoldemAgent` | 启发式代理 -- 手牌强度评分（对子/同花/间隔/高牌加成） |
-| `GrpcAgentBridge` | 通过 gRPC 将决策委托给 Python 代理，失败时回退到 `SimpleHoldemAgent` |
+| `BuiltinAgent` / `AgentDecision` | 统一接口（`decideWithMeta`）与 v2 遥测（`DecisionMetrics`、`CandidateAction`、`details`） |
+| `AgentRegistry` | 统一注册 `simple`、`monte_carlo`、`mcts`、`mccfr`、`react` 实例 |
+| `MonteCarloAgent` | Monte Carlo 胜率 + EV Softmax + 动态尺度（`BetSizingPolicy`）+ 纯博弈半诈唬/极化诈唬 |
+| `IsMctsAgent` | Determinized IS-MCTS（UCB1 + 原生听牌/诈唬感知 rollout） |
+| `MccfrTrainer` / `MccfrAgent` | External-Sampling MCCFR 自我博弈蓝图与毫秒级纳什混合策略推理 |
+| `SimpleHoldemAgent` | 轻量启发式基准代理 |
+| `AgentArena` / `ArenaCli` | 直接面向 `poker-core` 的无头基准平台（`make arena`），支持 Duplicate Deal 与筹码守恒断言 |
+| `GrpcAgentBridge` | 通过 gRPC 将决策委托给 Python ReAct 代理，失败时自动降级 |
 | `HintAdvisor` | 为人类玩家提供弃牌/跟注/加注提示 |
 
 ### poker-common -- 共享协议
