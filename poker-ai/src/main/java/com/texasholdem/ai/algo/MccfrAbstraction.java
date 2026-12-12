@@ -21,12 +21,13 @@ import java.util.List;
  * (zero opponent identity or HUD statistics).
  */
 public final class MccfrAbstraction {
-    public static final int NUM_SLOTS = 5;
+    public static final int NUM_SLOTS = 6;
     public static final int SLOT_FOLD = 0;
     public static final int SLOT_CHECK_CALL = 1;
-    public static final int SLOT_BET_HALF = 2;
-    public static final int SLOT_BET_POT = 3;
-    public static final int SLOT_ALL_IN = 4;
+    public static final int SLOT_BET_SMALL = 2;
+    public static final int SLOT_BET_MED = 3;
+    public static final int SLOT_BET_OVER = 4;
+    public static final int SLOT_ALL_IN = 5;
 
     public static final int NUM_BUCKETS = 8;
 
@@ -65,13 +66,19 @@ public final class MccfrAbstraction {
         }
 
         if (allowRaise && chips > 0) {
-            Action half = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, 0.5d);
-            Action full = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, 1.0d);
-            if (half != null) {
-                slots[SLOT_BET_HALF] = half;
+            Action small = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, BetSizingPolicy.SMALL_BET);
+            Action med = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, BetSizingPolicy.MED_BET);
+            Action over = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, BetSizingPolicy.OVER_BET);
+            if (small != null) {
+                slots[SLOT_BET_SMALL] = small;
             }
-            if (full != null && (half == null || full.getAmount() != half.getAmount())) {
-                slots[SLOT_BET_POT] = full;
+            if (med != null && (small == null || med.getAmount() != small.getAmount())) {
+                slots[SLOT_BET_MED] = med;
+            }
+            if (over != null
+                    && (med == null || over.getAmount() != med.getAmount())
+                    && (small == null || over.getAmount() != small.getAmount())) {
+                slots[SLOT_BET_OVER] = over;
             }
             slots[SLOT_ALL_IN] = new AllInAction(seatId);
         }
@@ -108,7 +115,10 @@ public final class MccfrAbstraction {
         if (state.getPhase() == GamePhase.PRE_FLOP || state.getBoard().isEmpty()) {
             return PreflopHandChart.evaluateHoleCards(self.getHoleCards());
         }
-        return STRENGTH_ESTIMATOR.estimate(state, self).getStrength();
+        double made = STRENGTH_ESTIMATOR.estimate(state, self).getStrength();
+        BoardTextureAnalyzer.Analysis boardInfo = BoardTextureAnalyzer.analyze(
+                self.getHoleCards(), state.getBoard(), state.getPhase());
+        return Math.max(0.0d, Math.min(1.0d, made + boardInfo.getDrawEquityBonus()));
     }
 
     public static int handBucket(double strength) {

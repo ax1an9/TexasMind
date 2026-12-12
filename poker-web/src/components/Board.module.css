@@ -40,12 +40,12 @@
 .cards {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: clamp(6px, 0.8vw, 12px);
 }
 
 .placeholder {
-  width: 64px;
-  height: 92px;
+  width: clamp(50px, 4.6vw, 68px);
+  height: clamp(72px, 6.6vw, 96px);
   border-radius: 9px;
   border: 1.5px dashed rgba(255, 255, 255, 0.16);
   background: rgba(0, 0, 0, 0.14);

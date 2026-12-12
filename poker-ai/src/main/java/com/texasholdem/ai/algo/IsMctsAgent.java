@@ -3,9 +3,9 @@ package com.texasholdem.ai.algo;
 import com.texasholdem.ai.AgentDecision;
 import com.texasholdem.ai.BuiltinAgent;
 import com.texasholdem.ai.CandidateAction;
-import com.texasholdem.ai.SimpleHoldemAgent;
 import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.Action;
+import com.texasholdem.core.model.ActionType;
 import com.texasholdem.core.model.GamePhase;
 import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
@@ -34,7 +34,6 @@ public final class IsMctsAgent implements BuiltinAgent {
     private static final double DEFAULT_UCB_C = 1.414d;
 
     private final GameEngine engine;
-    private final BuiltinAgent rolloutPolicy;
     private final int determinizations;
     private final int iterationsPerDeterminization;
     private final long timeBudgetMs;
@@ -48,7 +47,6 @@ public final class IsMctsAgent implements BuiltinAgent {
     public IsMctsAgent(int determinizations, int iterationsPerDeterminization,
                        long timeBudgetMs, double ucbConstant, Random fixedRng) {
         this.engine = new GameEngine();
-        this.rolloutPolicy = new SimpleHoldemAgent();
         this.determinizations = Math.max(1, determinizations);
         this.iterationsPerDeterminization = Math.max(2, iterationsPerDeterminization);
         this.timeBudgetMs = Math.max(10L, timeBudgetMs);
@@ -67,7 +65,7 @@ public final class IsMctsAgent implements BuiltinAgent {
         long deadline = t0 + timeBudgetMs;
         Random rng = fixedRng != null ? fixedRng : ThreadLocalRandom.current();
 
-        List<Action> rootActions = LegalActionGenerator.generate(state, self);
+        List<Action> rootActions = LegalActionGenerator.generateDynamic(state, self);
         if (rootActions.size() == 1) {
             Action only = rootActions.get(0);
             CandidateAction c = new CandidateAction(only.getType().name(), only.getAmount(), 1.0d, 0.0d);
@@ -188,7 +186,7 @@ public final class IsMctsAgent implements BuiltinAgent {
             if (actor == null) {
                 break;
             }
-            List<Action> legal = LegalActionGenerator.generate(current, actor, new double[]{0.5d, 1.0d});
+            List<Action> legal = LegalActionGenerator.generateDynamic(current, actor);
             if (legal.isEmpty()) {
                 break;
             }
@@ -231,14 +229,14 @@ public final class IsMctsAgent implements BuiltinAgent {
             depth++;
         }
 
-        // 2. Rollout to SETTLED
+        // 2. Rollout to SETTLED using fast draw- & pot-odds-aware heuristic policy
         int rolloutSteps = 0;
         while (current.getPhase() != GamePhase.SETTLED && rolloutSteps < 40) {
             PlayerState actor = current.getCurrentPlayer();
             if (actor == null) {
                 break;
             }
-            Action rolloutAction = rolloutPolicy.decide(current, actor);
+            Action rolloutAction = fastRolloutAction(current, actor, rng);
             GameState next = safeApply(current, rolloutAction);
             if (next == null) {
                 List<Action> fallback = LegalActionGenerator.generate(current, actor, null);
@@ -263,6 +261,42 @@ public final class IsMctsAgent implements BuiltinAgent {
             n.totalReward += rewardBb;
         }
         return depth;
+    }
+
+    private Action fastRolloutAction(GameState state, PlayerState actor, Random rng) {
+        double strength = MccfrAbstraction.fastStrength(state, actor);
+        double potOdds = LegalActionGenerator.computePotOdds(state, actor);
+        List<Action> legal = LegalActionGenerator.generate(state, actor, new double[]{BetSizingPolicy.HALF_POT});
+        if (legal.size() == 1) {
+            return legal.get(0);
+        }
+        int toCall = Math.max(0, state.getCurrentBet() - actor.getRoundContribution());
+        if (toCall == 0) {
+            if (strength >= 0.62d || (strength < 0.25d && rng.nextDouble() < BetSizingPolicy.BASE_BLUFF_FLOOR)) {
+                for (Action a : legal) {
+                    if (a.getType() == ActionType.BET) {
+                        return a;
+                    }
+                }
+            }
+            return legal.get(0); // CHECK
+        }
+        if (strength + 0.05d < potOdds && rng.nextDouble() > 0.08d) {
+            return legal.get(0); // FOLD
+        }
+        if (strength >= 0.72d && rng.nextDouble() < 0.65d) {
+            for (Action a : legal) {
+                if (a.getType() == ActionType.RAISE) {
+                    return a;
+                }
+            }
+        }
+        for (Action a : legal) {
+            if (a.getType() == ActionType.CALL || a.getType() == ActionType.ALL_IN) {
+                return a;
+            }
+        }
+        return legal.get(0);
     }
 
     private TreeNode selectUcb(TreeNode parent, List<Action> legal, boolean maximizeHero) {

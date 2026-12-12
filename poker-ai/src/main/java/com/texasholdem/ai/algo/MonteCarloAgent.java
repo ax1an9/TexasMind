@@ -18,12 +18,13 @@ import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Pure-domain Monte Carlo Equity + Expected Value (EV) agent.
+ * Pure-domain Monte Carlo Equity + Expected Value (EV) agent with board-texture-aware
+ * dynamic sizing, semi-bluffing (draws), and GTO-ratio polarized bluffing.
  * <ul>
  *   <li>Preflop: uses {@link PreflopHandChart} + table position geometry.</li>
- *   <li>Postflop: runs {@link MonteCarloEquity} rollouts against random unseen hands.</li>
- *   <li>Evaluates EV of every legal discrete action using pure pot-odds &amp; game-theoretic
- *       fold-equity priors (zero opponent HUD / MongoDB statistics coupling).</li>
+ *   <li>Postflop: runs {@link MonteCarloEquity} rollouts + {@link BoardTextureAnalyzer}.</li>
+ *   <li>Evaluates EV of every dynamic legal action using pure MDF fold-equity priors
+ *       and GTO bluff-to-value balance (zero opponent HUD / MongoDB statistics coupling).</li>
  *   <li>Samples from a temperature-scaled softmax over action EVs for mixed-strategy balance.</li>
  * </ul>
  */
@@ -58,10 +59,14 @@ public final class MonteCarloAgent implements BuiltinAgent {
 
         int activeOpponents = countActiveOpponents(state, self);
         String position = PreflopHandChart.positionLabel(state, self);
+        boolean inPosition = "BTN".equals(position) || "CO".equals(position);
         double potOdds = LegalActionGenerator.computePotOdds(state, self);
         int pot = Math.max(1, state.getPot() != null ? state.getPot().getTotalPot() : 0);
         int bigBlind = Math.max(1, state.getBigBlind() > 0 ? state.getBigBlind() : 2);
         int toCall = Math.max(0, state.getCurrentBet() - self.getRoundContribution());
+
+        BoardTextureAnalyzer.Analysis boardInfo = BoardTextureAnalyzer.analyze(
+                self.getHoleCards(), state.getBoard(), state.getPhase());
 
         double equity;
         int simsUsed;
@@ -78,16 +83,22 @@ public final class MonteCarloAgent implements BuiltinAgent {
             simsUsed = simulations;
         }
 
-        List<Action> legalActions = LegalActionGenerator.generate(state, self);
+        List<Action> legalActions = LegalActionGenerator.generateDynamic(state, self);
         double[] evs = new double[legalActions.size()];
         for (int i = 0; i < legalActions.size(); i++) {
-            evs[i] = estimateActionEv(legalActions.get(i), state, self, equity, pot, toCall, activeOpponents);
+            evs[i] = estimateActionEv(legalActions.get(i), state, self, equity, pot, toCall,
+                    activeOpponents, inPosition, boardInfo);
         }
 
         double[] probs = computeProbabilities(evs, bigBlind);
+
+        // Apply pure-GTO polarized bluff mixing when holding bottom-range hands in good bluff spots
+        applyPolarizedBluffMix(probs, legalActions, state, equity, toCall, activeOpponents, inPosition, boardInfo);
+
         int chosenIdx = sampleIndex(probs, rng);
         Action chosen = legalActions.get(chosenIdx);
         double chosenEv = evs[chosenIdx];
+        String intent = DecisionIntent.classify(chosen, equity, boardInfo).name();
 
         List<CandidateAction> candidates = new ArrayList<CandidateAction>(legalActions.size());
         for (int i = 0; i < legalActions.size(); i++) {
@@ -107,21 +118,30 @@ public final class MonteCarloAgent implements BuiltinAgent {
 
         long latency = System.currentTimeMillis() - t0;
         String summary = String.format(Locale.US,
-                "Equity %.1f%% vs Pot Odds %.1f%% (%s) -> %s (EV %+.2f BB)",
-                equity * 100.0d, potOdds * 100.0d, position,
+                "[%s] Equity %.1f%% vs Pot Odds %.1f%% (%s/%s) -> %s (EV %+.2f BB)",
+                intent, equity * 100.0d, potOdds * 100.0d, position,
+                boardInfo.getTexture().name(),
                 LegalActionGenerator.describeAction(chosen), chosenEv / (double) bigBlind);
 
         AgentDecision.Builder builder = AgentDecision.builder(chosen, AGENT_TYPE)
                 .executionPath(AGENT_TYPE)
                 .summary(summary)
                 .reasoning(summary)
-                .confidence(probs[chosenIdx])
+                .confidence(round4(probs[chosenIdx]))
                 .latencyMs(latency)
                 .metrics(round4(equity), round4(potOdds), round2(chosenEv / (double) bigBlind),
                         simsUsed > 0 ? Integer.valueOf(simsUsed) : null)
                 .candidates(candidates)
+                .detail("intent", intent)
                 .detail("position", position)
+                .detail("boardTexture", boardInfo.getTexture().name())
                 .detail("activeOpponents", Integer.valueOf(activeOpponents));
+        if (boardInfo.hasDraw()) {
+            builder.detail("drawType", boardInfo.getDrawType().name());
+        }
+        if (boardInfo.hasBlocker()) {
+            builder.detail("hasBlocker", Boolean.TRUE);
+        }
         if (preflopTier != null) {
             builder.detail("preflopTier", preflopTier);
         }
@@ -129,7 +149,8 @@ public final class MonteCarloAgent implements BuiltinAgent {
     }
 
     private double estimateActionEv(Action action, GameState state, PlayerState self,
-                                    double equity, int pot, int toCall, int activeOpponents) {
+                                    double equity, int pot, int toCall, int activeOpponents,
+                                    boolean inPosition, BoardTextureAnalyzer.Analysis boardInfo) {
         ActionType type = action.getType();
         if (type == ActionType.FOLD) {
             return 0.0d;
@@ -139,7 +160,9 @@ public final class MonteCarloAgent implements BuiltinAgent {
         }
         if (type == ActionType.CALL) {
             int cost = Math.min(toCall, self.getChips());
-            return equity * (pot + cost) - cost;
+            // Implied-odds bonus for strong draws on flop/turn
+            double effectiveEq = clamp01(equity + 0.35d * boardInfo.getDrawEquityBonus());
+            return effectiveEq * (pot + cost) - cost;
         }
 
         // Aggressive action: BET / RAISE / ALL_IN
@@ -153,16 +176,86 @@ public final class MonteCarloAgent implements BuiltinAgent {
             return equity * pot;
         }
 
-        // Pure game-theoretic fold equity prior based solely on bet-to-pot ratio and opponent count
+        // Pure game-theoretic MDF-inspired fold equity prior: b / (1 + b), discounted conservatively
         double betRatio = (double) additionalChips / (double) Math.max(1, pot);
-        double singleOppFold = Math.min(0.55d, 0.14d + 0.24d * Math.min(2.0d, betRatio));
+        double mdfFold = betRatio / (1.0d + betRatio);
+        double singleOppFold = 0.82d * mdfFold;
+        if (boardInfo.getTexture() == BoardTextureAnalyzer.BoardTexture.DRY) {
+            singleOppFold += 0.05d; // Dry boards generate more folds to c-bets
+        }
+        if (inPosition) {
+            singleOppFold += 0.03d;
+        }
+        if (boardInfo.hasBlocker() && state.getPhase() == GamePhase.RIVER) {
+            singleOppFold += 0.05d; // Nut/flush blocker reduces opponent's calling combos
+        }
+        singleOppFold = Math.max(0.08d, Math.min(0.68d, singleOppFold));
         double allFoldProb = Math.pow(singleOppFold, Math.max(1, activeOpponents));
 
-        // When called, opponent's continuing range is stronger than random -> slight equity discount
-        double calledEquity = clamp01(equity * (1.0d - 0.12d * Math.min(1.5d, betRatio)));
+        // Semi-bluff draw equity retains value even when called on Flop/Turn
+        double drawResilience = boardInfo.hasDraw() ? (0.45d * boardInfo.getDrawEquityBonus()) : 0.0d;
+        double calledEquity = clamp01(equity * (1.0d - 0.11d * Math.min(1.6d, betRatio)) + drawResilience);
+
         double evIfFold = pot;
         double evIfCalled = calledEquity * (pot + additionalChips * 2.0d) - additionalChips;
         return allFoldProb * evIfFold + (1.0d - allFoldProb) * evIfCalled;
+    }
+
+    /**
+     * Injects bounded, pure-GTO polarized bluff frequency when hero holds bottom-range equity
+     * (little showdown value) in favorable geometry (heads-up/2-way, unchecked pot, blocker or position).
+     * Never uses opponent history; purely prevents the strategy from being 100% face-up value-only.
+     */
+    private void applyPolarizedBluffMix(double[] probs, List<Action> actions, GameState state,
+                                        double equity, int toCall, int activeOpponents,
+                                        boolean inPosition, BoardTextureAnalyzer.Analysis boardInfo) {
+        if (temperatureBb <= 1e-6d || activeOpponents > 2 || toCall > 0) {
+            return;
+        }
+        boolean isBluffCandidate = (state.getPhase() != GamePhase.PRE_FLOP)
+                && equity < 0.28d
+                && (inPosition || boardInfo.hasBlocker() || boardInfo.hasDraw());
+        if (!isBluffCandidate) {
+            return;
+        }
+
+        // Find a non-all-in BET action (prefer medium/overbet for river polarized bluff, small/med for flop/turn)
+        int bluffIdx = -1;
+        for (int i = 0; i < actions.size(); i++) {
+            if (actions.get(i).getType() == ActionType.BET) {
+                bluffIdx = i;
+                if (state.getPhase() != GamePhase.RIVER) {
+                    break; // prefer smaller c-bet bluff on flop/turn
+                }
+            }
+        }
+        if (bluffIdx < 0) {
+            return;
+        }
+
+        // Target bluff mix proportional to GTO ratio (capped conservatively by BetSizingPolicy)
+        double targetBluffProb = BetSizingPolicy.BASE_BLUFF_FLOOR
+                + (boardInfo.hasBlocker() ? 0.08d : 0.0d)
+                + (boardInfo.hasDraw() ? 0.08d : 0.0d)
+                + (inPosition ? 0.04d : 0.0d);
+        targetBluffProb = Math.min(BetSizingPolicy.MAX_BLUFF_PROB, targetBluffProb);
+
+        if (probs[bluffIdx] >= targetBluffProb) {
+            return;
+        }
+        double delta = targetBluffProb - probs[bluffIdx];
+        double otherSum = 1.0d - probs[bluffIdx];
+        if (otherSum <= 1e-6d) {
+            return;
+        }
+        double scale = (otherSum - delta) / otherSum;
+        for (int i = 0; i < probs.length; i++) {
+            if (i == bluffIdx) {
+                probs[i] = targetBluffProb;
+            } else {
+                probs[i] *= scale;
+            }
+        }
     }
 
     private double[] computeProbabilities(double[] evs, int bigBlind) {

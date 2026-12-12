@@ -33,6 +33,17 @@ public final class LegalActionGenerator {
     }
 
     /**
+     * Generates a street- and board-texture-aware discrete action set
+     * (e.g., 0.33x / 0.75x on dry boards, 0.5x / 1.0x on wet boards, 0.33x / 0.75x / 1.25x on river).
+     */
+    public static List<Action> generateDynamic(GameState state, PlayerState self) {
+        BoardTextureAnalyzer.Analysis analysis = BoardTextureAnalyzer.analyze(
+                self.getHoleCards(), state.getBoard(), state.getPhase());
+        double[] fracs = BoardTextureAnalyzer.recommendedPotFractions(state.getPhase(), analysis.getTexture());
+        return generate(state, self, fracs);
+    }
+
+    /**
      * Generates a compact discrete action abstraction with custom pot-fraction bet/raise sizes.
      */
     public static List<Action> generate(GameState state, PlayerState self, double[] potFractions) {
