@@ -125,6 +125,7 @@ texas/
 ├── poker-app/           # 独立 CLI 演示（第一阶段原型）
 ├── poker-agent/         # 无状态 Python LangChain ReAct AI 代理（gRPC 服务）
 ├── poker-web/           # React + Vite 前端（大厅、牌桌、回放、档案）
+├── benchmarks/          # 跨版本黑盒 REST/STOMP 并发压测套件（load_test / compare_reports）
 ├── scripts/             # 架构边界校验（check_boundaries.py）与 Docker 联调探针（smoke_docker.sh）
 ├── docs/                # API 文档、设计规范与架构决策记录（docs/adr/）
 ├── AGENTS.md            # Agent 协作规约、模块边界与开发工作流
@@ -385,6 +386,7 @@ memory:
 | `agent.grpc.host` | `localhost` | Agent gRPC 地址 |
 | `agent.grpc.port` | `9090` | Agent gRPC 端口 |
 | `agent.grpc.timeout-ms` | `4000` | 决策超时（毫秒），超时自动回退 |
+| `poker.virtual-threads.enabled` | `false` | 为 `aiExecutor` / `ioExecutor` 启用 JDK 21 虚拟线程（ADR-008） |
 
 ## gRPC 服务定义
 
@@ -478,10 +480,10 @@ make docker-down        # docker compose down
 
 ### 长期 (P2)
 
-- [ ] 高级 Agent 策略 -- GTO 求解器、Monte Carlo 模拟
+- [x] 高级 Agent 策略 -- Monte Carlo、IS-MCTS、MCCFR GTO 蓝图与无头 `AgentArena` 评测平台
+- [x] 技术栈升级（JDK 21 + Spring Boot 3.4 + `sealed Action` + 可选虚拟线程，ADR-008）
 - [ ] 多模型 A/B 对比 -- 量化不同 LLM 的牌桌表现
-- [ ] 轻量 Actor 并发模型独立分支对比与多房间并发压测
-- [ ] 技术栈升级（JDK 17/21 + Spring Boot 3.x）
+- [ ] 轻量 Actor 并发模型独立分支对比与可观测性接入（Actuator + Prometheus/Grafana）
 
 ## 常见问题
 

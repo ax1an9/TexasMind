@@ -126,6 +126,7 @@ texas/
 ├── poker-app/           # Standalone CLI demo (Phase 1 prototype)
 ├── poker-agent/         # Stateless Python LangChain ReAct AI agent (gRPC service)
 ├── poker-web/           # React + Vite frontend (Lobby, Game, Replay, Profile)
+├── benchmarks/          # Cross-version black-box REST/STOMP concurrency benchmark suite
 ├── scripts/             # Architecture boundary checks (check_boundaries.py) & Docker smoke probe
 ├── docs/                # API docs, design specs, and Architecture Decision Records (docs/adr/)
 ├── AGENTS.md            # Agent collaboration guide, module boundaries, and dev workflow
@@ -379,6 +380,7 @@ memory:
 | `agent.grpc.host` | `localhost` | Agent gRPC host |
 | `agent.grpc.port` | `9090` | Agent gRPC port |
 | `agent.grpc.timeout-ms` | `4000` | Decision timeout (ms), falls back on timeout |
+| `poker.virtual-threads.enabled` | `false` | Enable JDK 21 virtual threads for `aiExecutor` and `ioExecutor` (ADR-008) |
 
 ## gRPC Service Definition
 
@@ -441,10 +443,10 @@ See [docs/api/server-api.md](docs/api/server-api.md) for the full WebSocket API 
 
 ### Long-term (P2)
 
-- [ ] Advanced agent strategies -- GTO solver, Monte Carlo simulation
+- [x] Advanced agent strategies -- Monte Carlo, IS-MCTS, MCCFR GTO blueprint & headless `AgentArena`
+- [x] Runtime upgrade (JDK 21 + Spring Boot 3.4 + `sealed Action` + optional Virtual Threads, ADR-008)
 - [ ] Multi-model A/B testing -- compare LLM performance at the table
-- [ ] Lightweight Actor concurrency comparison branch & multi-room load testing
-- [ ] Runtime upgrade (JDK 17/21 + Spring Boot 3.x)
+- [ ] Lightweight Actor concurrency comparison branch & observability (Actuator + Prometheus/Grafana)
 
 ## License
 
