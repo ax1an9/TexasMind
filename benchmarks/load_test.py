@@ -252,11 +252,12 @@ async def run_room_worker(
         stomp.set_error_handler(on_stomp_error)
         await stomp.connect()
 
-        # 3. Subscribe to user private queues
+        # 3. Subscribe to user private queues and allow broker registration to settle
         await stomp.subscribe("/user/queue/room-created", on_room_created)
         await stomp.subscribe("/user/queue/game-state", on_game_state)
         await stomp.subscribe("/user/queue/action-required", on_action_required)
         await stomp.subscribe("/user/queue/error", on_user_error)
+        await asyncio.sleep(0.05)
 
         # 4. Create room
         await stomp.send(
@@ -269,11 +270,17 @@ async def run_room_worker(
                 "startingChips": cfg.starting_chips,
             },
         )
-        await asyncio.wait_for(room_created_event.wait(), timeout=cfg.action_timeout)
+        try:
+            await asyncio.wait_for(room_created_event.wait(), timeout=cfg.action_timeout)
+        except TimeoutError:
+            metrics.timeout_count += 1
+            metrics.errors.append(f"room[{room_idx}] timed out waiting for room-created")
+            return metrics
         assert room_id is not None
 
         # 5. Subscribe to room topic and add bots
         await stomp.subscribe(f"/topic/room/{room_id}", on_room_topic)
+        await asyncio.sleep(0.05)
         for _ in range(cfg.bots_per_room):
             await stomp.send(
                 "/app/room/add-bot",
