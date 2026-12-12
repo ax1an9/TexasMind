@@ -58,6 +58,7 @@ public class GameRoom {
     private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
     private ScheduledFuture<?> pendingTurnTask;
+    private CompletableFuture<Void> lastIoTask = CompletableFuture.completedFuture(null);
 
     public GameRoom(String roomId, String name, GameConfig gameConfig,
                     BroadcastService broadcastService, ReplayRecorder replayRecorder,
@@ -130,6 +131,7 @@ public class GameRoom {
     public boolean removePlayer(String userId) {
         boolean closed = false;
         String closedSessionId = null;
+        CompletableFuture<Void> priorIoTask = null;
 
         lock.lock();
         try {
@@ -162,6 +164,7 @@ public class GameRoom {
                 status = RoomStatus.CLOSED;
                 closed = true;
                 closedSessionId = sessionId;
+                priorIoTask = lastIoTask;
             }
 
             broadcastRoomState();
@@ -171,7 +174,8 @@ public class GameRoom {
 
         if (closed) {
             if (replayRecorder != null && closedSessionId != null) {
-                replayRecorder.onSessionEnded(closedSessionId);
+                final String finalSessionId = closedSessionId;
+                priorIoTask.thenRunAsync(() -> replayRecorder.onSessionEnded(finalSessionId), ioExecutor);
             }
             if (onRoomClosed != null) {
                 onRoomClosed.accept(roomId);
@@ -353,11 +357,26 @@ public class GameRoom {
                 lastPotAmount = computeSettledPot(currentGameState);
             }
         } catch (IllegalArgumentException | IllegalStateException e) {
-            broadcastService.sendToUser(userId, "/queue/error",
-                    new ErrorMessage(e.getMessage(), "INVALID_ACTION"));
-            // Re-arm turn timeout for the human player after an invalid action
-            handleCurrentPlayer();
-            return;
+            PlayerConnection actorConn = connections.get(userId);
+            if (actorConn != null && actorConn.isAiAgent()) {
+                Action fallback = safeFallbackAction(currentGameState, current);
+                log.warn("AI agent {} returned illegal action {} in room {} hand {} ({}); falling back to {}",
+                        userId, action.getType(), roomId, handNumber, e.getMessage(), fallback.getType());
+                action = fallback;
+                aiDecision = null;
+                currentGameState = engine.applyAction(currentGameState, action);
+                if (currentGameState.getPhase() != GamePhase.SETTLED) {
+                    lastPotAmount = currentGameState.getPot().getTotalPot();
+                } else {
+                    lastPotAmount = computeSettledPot(currentGameState);
+                }
+            } else {
+                broadcastService.sendToUser(userId, "/queue/error",
+                        new ErrorMessage(e.getMessage(), "INVALID_ACTION"));
+                // Re-arm turn timeout for the human player after an invalid action
+                handleCurrentPlayer();
+                return;
+            }
         }
 
         if (aiDecision != null) {
@@ -419,8 +438,8 @@ public class GameRoom {
             finalChips.put(p.getSeatId(), p.getChips());
         }
 
-        // Perform replay disk write and MongoDB stats persistence outside lock on ioExecutor
-        ioExecutor.submit(() -> {
+        // Perform replay disk write and MongoDB stats persistence outside lock in per-room order
+        lastIoTask = lastIoTask.thenRunAsync(() -> {
             if (replayRecorder != null) {
                 try {
                     replayRecorder.onHandCompleted(handSessionId, settledHandNumber, settledSnapshot, finalChips, settledPot);
@@ -436,7 +455,7 @@ public class GameRoom {
                     log.warn("Failed to process player stats: {}", e.getMessage());
                 }
             }
-        });
+        }, ioExecutor);
 
         broadcastGameState();
         broadcastGameResult();
@@ -599,8 +618,20 @@ public class GameRoom {
                     .filter(p -> p.getSeatId().equals(seatId))
                     .findFirst().orElse(current);
             pendingTurnTask = turnScheduler.schedule(() -> aiExecutor.submit(() -> {
-                AgentDecision decision = agent.decideWithMeta(scopedGameId, sanitizedSnapshot, sanitizedSelf);
-                applyActionIfCurrent(expectedHand, seatId, decision.getAction(), decision);
+                AgentDecision decision = null;
+                Action chosenAction = null;
+                try {
+                    decision = agent.decideWithMeta(scopedGameId, sanitizedSnapshot, sanitizedSelf);
+                    chosenAction = decision != null ? decision.getAction() : null;
+                } catch (Exception e) {
+                    log.warn("AI agent {} failed in room {} hand {}: {}",
+                            seatId, roomId, expectedHand, e.getMessage());
+                }
+                if (chosenAction == null) {
+                    chosenAction = safeFallbackAction(stateSnapshot, current);
+                    decision = null;
+                }
+                applyActionIfCurrent(expectedHand, seatId, chosenAction, decision);
             }), AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
         } else {
             ActionRequiredMessage msg = new ActionRequiredMessage();
@@ -610,14 +641,18 @@ public class GameRoom {
             broadcastService.sendToUser(seatId, "/queue/action-required", msg);
 
             pendingTurnTask = turnScheduler.schedule(() -> {
-                Action fallbackAction = (current.getRoundContribution() == stateSnapshot.getCurrentBet())
-                        ? new CheckAction(seatId)
-                        : new FoldAction(seatId);
+                Action fallbackAction = safeFallbackAction(stateSnapshot, current);
                 log.info("Room {} hand {} player {} timed out; applying {}",
                         roomId, expectedHand, seatId, fallbackAction.getType());
                 applyActionIfCurrent(expectedHand, seatId, fallbackAction);
             }, HUMAN_TURN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         }
+    }
+
+    private Action safeFallbackAction(GameState state, PlayerState actor) {
+        return (actor.getRoundContribution() == state.getCurrentBet())
+                ? new CheckAction(actor.getSeatId())
+                : new FoldAction(actor.getSeatId());
     }
 
     private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action) {

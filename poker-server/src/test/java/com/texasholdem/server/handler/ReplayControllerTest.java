@@ -82,4 +82,25 @@ class ReplayControllerTest {
         assertEquals(HttpStatus.OK, controller.getSession("room_1_100", aliceToken).getStatusCode());
         assertEquals(HttpStatus.OK, controller.getHand("room_1_100", 1, aliceToken).getStatusCode());
     }
+
+    @Test
+    void malformedHandWithoutParticipantMetadataFailsClosed() {
+        FileReplayStore store = new FileReplayStore(tempDir.toString());
+        AuthService auth = new AuthService();
+        ReplayController controller = new ReplayController(store, auth);
+
+        String aliceToken = "Bearer " + auth.login("alice", null).getToken();
+
+        GameSessionRecord session = new GameSessionRecord();
+        session.setSessionId("room_2_200");
+        session.setRoomId("room_2");
+        session.setPlayers(Arrays.asList(human("alice"), bot("Bot_1")));
+        store.saveSession(session);
+
+        HandRecord malformedHand = new HandRecord();
+        malformedHand.setHandNumber(1);
+        store.saveHand("room_2_200", malformedHand);
+
+        assertEquals(HttpStatus.FORBIDDEN, controller.getHand("room_2_200", 1, aliceToken).getStatusCode());
+    }
 }

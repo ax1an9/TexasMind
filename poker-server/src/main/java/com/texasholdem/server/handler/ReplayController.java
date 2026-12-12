@@ -190,7 +190,7 @@ public class ReplayController {
         if (hand.getHoleCards() != null && !hand.getHoleCards().isEmpty()) {
             return hand.getHoleCards().containsKey(userId);
         }
-        return true;
+        return false;
     }
 
     private ResponseEntity<Map<String, String>> unauthorized() {
