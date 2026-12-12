@@ -1,5 +1,5 @@
 # -- build --
-FROM maven:3.9-eclipse-temurin-8 AS build
+FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /app
 COPY poker-server/settings.xml /root/.m2/settings.xml
 COPY pom.xml ./
@@ -14,7 +14,7 @@ COPY . .
 RUN mvn package -pl poker-server -am -DskipTests -B
 
 # -- run --
-FROM eclipse-temurin:8-jre
+FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=build /app/poker-server/target/*.jar app.jar
 EXPOSE 8080
