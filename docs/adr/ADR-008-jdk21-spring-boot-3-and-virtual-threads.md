@@ -1,6 +1,6 @@
 # ADR-008: Runtime Upgrade to JDK 21, Spring Boot 3.4, and Optional Virtual Threads
 
-- **Status**: Accepted (Branch `feat/jdk21-spring-boot-3`)
+- **Status**: Accepted
 - **Date**: 2026-12-12
 
 ## Context

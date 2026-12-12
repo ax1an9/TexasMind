@@ -3,7 +3,6 @@ package com.texasholdem.core.engine;
 import com.texasholdem.core.eval.HandEvaluator;
 import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.Action;
-import com.texasholdem.core.model.ActionType;
 import com.texasholdem.core.model.AllInAction;
 import com.texasholdem.core.model.BetAction;
 import com.texasholdem.core.model.CallAction;

@@ -4,7 +4,7 @@
 
 | 组件 | 版本要求 |
 |------|---------|
-| JDK | 1.8+ |
+| JDK | 21+ |
 | Maven | 3.8+ |
 | Python | 3.11+ |
 | [uv](https://docs.astral.sh/uv/) | 最新版 |

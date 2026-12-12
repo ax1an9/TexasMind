@@ -5,7 +5,7 @@ This file is the authoritative rule entry point for maintainers and coding agent
 ## Project Overview
 
 TexasMind is a multiplayer online Texas Hold'em platform supporting human vs. AI gameplay:
-- **Java Backend** (`poker-core`, `poker-common`, `poker-ai`, `poker-server`, `poker-app`): JDK 8 + Spring Boot 2.7 + STOMP/WebSocket + MongoDB.
+- **Java Backend** (`poker-core`, `poker-common`, `poker-ai`, `poker-server`, `poker-app`): JDK 21 + Spring Boot 3.4 + STOMP/WebSocket + MongoDB.
 - **Python AI Agent** (`poker-agent`): Python 3.11+ + `grpc.aio` + LangChain ReAct agent with heuristic fallback.
 - **Web Frontend** (`poker-web`): React + Vite + STOMP/SockJS + `i18next` (`zh-CN`, `zh-TW`, `en`).
 
