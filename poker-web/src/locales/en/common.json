@@ -36,5 +36,16 @@
   "aiNoReasoning": "Local heuristic rule decision (no LLM reasoning trace)",
   "metricEquity": "Equity",
   "metricPotOdds": "Pot Odds",
-  "metricSims": "Sims"
+  "metricSims": "Sims",
+  "coachAnalyzeBtn": "AI Coach Review",
+  "coachAnalyzing": "Analyzing...",
+  "coachReviewTitle": "AI Coach Step Review",
+  "coachYourMove": "Your Move",
+  "coachAiPick": "AI Pick",
+  "coachEvLoss": "EV Loss",
+  "coachTotalEvLoss": "Hand EV Loss",
+  "grade_BEST": "Best",
+  "grade_GOOD": "Good",
+  "grade_INACCURACY": "Inaccuracy",
+  "grade_MISTAKE": "Mistake"
 }

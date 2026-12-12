@@ -43,6 +43,9 @@ export default function Replay({ onBack }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [godMode, setGodMode] = useState(true);
+  const [coachType, setCoachType] = useState('monte_carlo');
+  const [analysis, setAnalysis] = useState(null);
+  const [analyzing, setAnalyzing] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -83,6 +86,7 @@ export default function Replay({ onBack }) {
         setHand(data);
         setStepIndex(0);
         setPlaying(false);
+        setAnalysis(null);
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
@@ -131,17 +135,71 @@ export default function Replay({ onBack }) {
 
   const seatIds = useMemo(() => Object.keys(hand?.holeCards || {}), [hand]);
 
+  const analysisByStep = useMemo(() => {
+    const map = {};
+    for (const s of analysis?.steps || []) {
+      map[s.stepIndex] = s;
+    }
+    return map;
+  }, [analysis]);
+
+  const currentStepReview = stepIndex > 0 ? analysisByStep[stepIndex] : null;
+
+  const handleAnalyzeHand = () => {
+    if (!token || !selectedSession || !selectedHandNum || analyzing) return;
+    setAnalyzing(true);
+    setError(null);
+    const url = `/api/replays/sessions/${encodeURIComponent(selectedSession.sessionId)}/hands/${selectedHandNum}/analyze?agentType=${encodeURIComponent(coachType)}`;
+    fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data) => {
+        setAnalysis(data);
+        if (data?.steps?.length > 0 && stepIndex === 0) {
+          setStepIndex(data.steps[0].stepIndex);
+        }
+        setAnalyzing(false);
+      })
+      .catch((err) => {
+        setError(err.message);
+        setAnalyzing(false);
+      });
+  };
+
   return (
     <div className={styles.replay}>
       <header className={styles.header}>
         <button className={styles.backBtn} onClick={onBack}>{t('common:back')}</button>
         <h2 className={styles.title}>{t('common:replays')}</h2>
-        <button
-          className={styles.toggleBtn}
-          onClick={() => setGodMode((v) => !v)}
-        >
-          {godMode ? t('common:replayGodView') : t('common:replaySelfView')}
-        </button>
+        <div className={styles.headerActions}>
+          {hand && (
+            <div className={styles.coachControls}>
+              <select
+                className={styles.coachSelect}
+                value={coachType}
+                onChange={(e) => { setCoachType(e.target.value); setAnalysis(null); }}
+              >
+                <option value="monte_carlo">Monte Carlo (EV)</option>
+                <option value="mccfr">MCCFR (GTO)</option>
+                <option value="mcts">IS-MCTS</option>
+              </select>
+              <button
+                className={styles.coachBtn}
+                onClick={handleAnalyzeHand}
+                disabled={analyzing}
+              >
+                {analyzing ? t('common:coachAnalyzing') : t('common:coachAnalyzeBtn')}
+              </button>
+            </div>
+          )}
+          <button
+            className={styles.toggleBtn}
+            onClick={() => setGodMode((v) => !v)}
+          >
+            {godMode ? t('common:replayGodView') : t('common:replaySelfView')}
+          </button>
+        </div>
       </header>
 
       {error && <div className={styles.error}>{error}</div>}
@@ -272,22 +330,71 @@ export default function Replay({ onBack }) {
                   <span className={styles.stepLabel}>{stepIndex}/{maxStep}</span>
                 </div>
 
+                {analysis && (
+                  <div className={styles.coachSummaryBar}>
+                    <span className={styles.coachSummaryLabel}>
+                      {t('common:coachReviewTitle')} ({analysis.targetSeatId})
+                    </span>
+                    <span className={styles.coachSummaryMetric}>
+                      {t('common:coachTotalEvLoss')}: {Number(analysis.totalEvLossBb || 0).toFixed(2)} BB
+                    </span>
+                    <div className={styles.gradePills}>
+                      {['BEST', 'GOOD', 'INACCURACY', 'MISTAKE'].map((g) => (
+                        (analysis.gradeCounts?.[g] || 0) > 0 && (
+                          <span key={g} className={`${styles.gradePill} ${styles[`grade_${g}`]}`}>
+                            {t(`common:grade_${g}`)} {analysis.gradeCounts[g]}
+                          </span>
+                        )
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {currentStepReview && (
+                  <div className={styles.coachStepCard}>
+                    <div className={styles.coachStepHeader}>
+                      <span className={`${styles.gradePill} ${styles[`grade_${currentStepReview.grade}`]}`}>
+                        {t(`common:grade_${currentStepReview.grade}`)}
+                      </span>
+                      <span className={styles.coachCompare}>
+                        {t('common:coachYourMove')}: <strong>{currentStepReview.actualActionType}{currentStepReview.actualAmount > 0 ? ` $${currentStepReview.actualAmount}` : ''}</strong>
+                        {' · '}
+                        {t('common:coachAiPick')}: <strong>{currentStepReview.recommendedActionType}{currentStepReview.recommendedAmount > 0 ? ` $${currentStepReview.recommendedAmount}` : ''}</strong>
+                      </span>
+                      {currentStepReview.evLossBb != null && (
+                        <span className={styles.coachEvLoss}>
+                          {t('common:coachEvLoss')}: {Number(currentStepReview.evLossBb).toFixed(2)} BB
+                        </span>
+                      )}
+                    </div>
+                    {currentStepReview.aiRecommendation && (
+                      <DecisionTraceCard decision={currentStepReview.aiRecommendation} />
+                    )}
+                  </div>
+                )}
+
                 {currentAction && (currentAction.agentType || currentAction.reasoning || currentAction.executionPath || currentAction.summary) && (
                   <DecisionTraceCard decision={currentAction} />
                 )}
 
                 <div className={styles.timeline}>
-                  {actions.map((a, idx) => (
-                    <button
-                      key={idx}
-                      className={`${styles.timelineItem} ${stepIndex === idx + 1 ? styles.activeStep : ''}`}
-                      onClick={() => { setPlaying(false); setStepIndex(idx + 1); }}
-                    >
-                      <span className={styles.phaseTag}>{a.phase}</span>
-                      <span>{a.seatId}</span>
-                      <strong>{a.actionType}{a.amount > 0 ? ` $${a.amount}` : ''}</strong>
-                    </button>
-                  ))}
+                  {actions.map((a, idx) => {
+                    const stepReview = analysisByStep[idx + 1];
+                    return (
+                      <button
+                        key={idx}
+                        className={`${styles.timelineItem} ${stepIndex === idx + 1 ? styles.activeStep : ''}`}
+                        onClick={() => { setPlaying(false); setStepIndex(idx + 1); }}
+                      >
+                        <span className={styles.phaseTag}>{a.phase}</span>
+                        <span>{a.seatId}</span>
+                        <strong>{a.actionType}{a.amount > 0 ? ` $${a.amount}` : ''}</strong>
+                        {stepReview && (
+                          <span className={`${styles.gradeDot} ${styles[`gradeDot_${stepReview.grade}`]}`} />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </>
             ) : (

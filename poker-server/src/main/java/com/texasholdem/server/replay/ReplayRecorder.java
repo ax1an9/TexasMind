@@ -49,6 +49,23 @@ public class ReplayRecorder {
         });
 
         GameSessionRecord session = sessions.get(sessionId);
+        synchronized (session) {
+            // Merge any players who joined on later hands into the session roster
+            Set<String> knownSeats = new HashSet<>();
+            for (PlayerRecord existing : session.getPlayers()) {
+                knownSeats.add(existing.getSeatId());
+            }
+            for (PlayerConnection conn : connections.values()) {
+                if (!knownSeats.contains(conn.getSeatId())) {
+                    PlayerRecord pr = new PlayerRecord();
+                    pr.setSeatId(conn.getSeatId());
+                    pr.setPlayerName(conn.getUserId());
+                    pr.setAiAgent(conn.isAiAgent());
+                    session.getPlayers().add(pr);
+                    knownSeats.add(conn.getSeatId());
+                }
+            }
+        }
         HandRecord hand = new HandRecord();
         hand.setHandNumber(handNumber);
         hand.setStartTime(java.time.Instant.now().toString());

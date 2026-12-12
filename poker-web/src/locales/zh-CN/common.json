@@ -36,5 +36,16 @@
   "aiNoReasoning": "本地启发式规则决策（无自然语言推理）",
   "metricEquity": "胜率",
   "metricPotOdds": "赔率",
-  "metricSims": "采样"
+  "metricSims": "采样",
+  "coachAnalyzeBtn": "AI 复盘分析",
+  "coachAnalyzing": "分析中...",
+  "coachReviewTitle": "AI 视角复盘点评",
+  "coachYourMove": "你的选择",
+  "coachAiPick": "AI 推荐",
+  "coachEvLoss": "EV 损失",
+  "coachTotalEvLoss": "本手总 EV 损失",
+  "grade_BEST": "最佳",
+  "grade_GOOD": "合理",
+  "grade_INACCURACY": "偏差",
+  "grade_MISTAKE": "失误"
 }
