@@ -3,15 +3,20 @@ package com.texasholdem.core.engine;
 import com.texasholdem.core.eval.HandEvaluator;
 import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.Action;
-import com.texasholdem.core.model.ActionType;
+import com.texasholdem.core.model.AllInAction;
+import com.texasholdem.core.model.BetAction;
+import com.texasholdem.core.model.CallAction;
 import com.texasholdem.core.model.Card;
+import com.texasholdem.core.model.CheckAction;
 import com.texasholdem.core.model.Deck;
+import com.texasholdem.core.model.FoldAction;
 import com.texasholdem.core.model.GameConfig;
 import com.texasholdem.core.model.GamePhase;
 import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
 import com.texasholdem.core.model.PotInfo;
 import com.texasholdem.core.model.PotSlice;
+import com.texasholdem.core.model.RaiseAction;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -127,64 +132,56 @@ public final class GameEngine {
         boolean raised = false;
         PlayerState updatedActor;
 
-        switch (action.getType()) {
-            case FOLD:
-                updatedActor = actor.fold();
-                break;
-            case CHECK:
+        switch (action) {
+            case FoldAction ignored -> updatedActor = actor.fold();
+            case CheckAction ignored -> {
                 if (actor.getRoundContribution() != currentBet) {
                     throw new IllegalArgumentException("Cannot check when facing a bet");
                 }
                 updatedActor = actor.withActedThisRound(true);
-                break;
-            case CALL:
-                updatedActor = commitToTarget(actor, currentBet);
-                break;
-            case BET: {
+            }
+            case CallAction ignored -> updatedActor = commitToTarget(actor, currentBet);
+            case BetAction bet -> {
                 if (currentBet > 0) {
                     throw new IllegalArgumentException("Cannot bet when facing an existing bet; use RAISE");
                 }
                 int maxTarget = actor.getRoundContribution() + actor.getChips();
                 int minBet = Math.max(1, bigBlind);
-                if (action.getAmount() <= 0) {
+                if (bet.getAmount() <= 0) {
                     throw new IllegalArgumentException("Bet must be positive");
                 }
-                if (action.getAmount() < minBet && action.getAmount() < maxTarget) {
+                if (bet.getAmount() < minBet && bet.getAmount() < maxTarget) {
                     throw new IllegalArgumentException("Bet must be at least big blind (" + minBet + ") unless all-in");
                 }
-                updatedActor = commitToTarget(actor, action.getAmount());
+                updatedActor = commitToTarget(actor, bet.getAmount());
                 raised = updatedActor.getRoundContribution() > currentBet;
                 if (raised) {
                     minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
                 }
-                break;
             }
-            case RAISE: {
-                if (action.getAmount() <= currentBet) {
+            case RaiseAction raise -> {
+                if (raise.getAmount() <= currentBet) {
                     throw new IllegalArgumentException("Bet or raise must exceed the current bet");
                 }
                 int maxTarget = actor.getRoundContribution() + actor.getChips();
                 int minRaiseTarget = currentBet + Math.max(1, minRaiseIncrement);
-                if (action.getAmount() < minRaiseTarget && action.getAmount() < maxTarget) {
+                if (raise.getAmount() < minRaiseTarget && raise.getAmount() < maxTarget) {
                     throw new IllegalArgumentException(
                             "Raise must be at least " + minRaiseTarget + " unless all-in");
                 }
-                updatedActor = commitToTarget(actor, action.getAmount());
+                updatedActor = commitToTarget(actor, raise.getAmount());
                 raised = updatedActor.getRoundContribution() > currentBet;
                 if (raised) {
                     minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
                 }
-                break;
             }
-            case ALL_IN:
+            case AllInAction ignored -> {
                 updatedActor = commitToTarget(actor, actor.getRoundContribution() + actor.getChips());
                 raised = updatedActor.getRoundContribution() > currentBet;
                 if (raised) {
                     minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
                 }
-                break;
-            default:
-                throw new IllegalStateException("Unsupported action type: " + action.getType());
+            }
         }
 
         players.set(currentIndex, updatedActor);

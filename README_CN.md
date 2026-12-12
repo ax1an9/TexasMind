@@ -1,7 +1,7 @@
 # 德州扑克多人在线游戏
 
 [![CI](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml/badge.svg)](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml)
-![Java](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)
+![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB)
 [![License](https://img.shields.io/badge/License-MIT-2ebd85)](./LICENSE)
@@ -23,7 +23,7 @@ flowchart LR
 
 **三层架构：**
 - **前端** -- React 19 + Vite，采用 100vh 零滚动三段式竞技牌桌布局，通过 STOMP over WebSocket (SockJS) 与 REST API 通信
-- **后端** -- Spring Boot 2.7 + MongoDB + 本地回放文件卷，管理房间、轻量 Token 鉴权、编排游戏流程、执行规则、持久化玩家档案与牌局回放
+- **后端** -- Spring Boot 3.4 + MongoDB + 本地回放文件卷，管理房间、轻量 Token 鉴权、编排游戏流程、执行规则、持久化玩家档案与牌局回放
 - **AI 代理** -- Python 3.11+，无状态 LangChain ReAct 代理（ADR-002），内置带 Pydantic `args_schema` 的扑克工具与超时启发式降级
 
 ## 核心功能
@@ -217,7 +217,7 @@ React 前端，通过 STOMP over WebSocket 通信。
 
 | 组件 | 版本要求 |
 |------|---------|
-| JDK | 1.8+ |
+| JDK | 21+ |
 | Maven | 3.8+ |
 | Python | 3.11+ |
 | [uv](https://docs.astral.sh/uv/) | 最新版 |

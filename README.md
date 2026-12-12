@@ -1,7 +1,7 @@
 # Texas Hold'em Poker
 
 [![CI](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml/badge.svg)](https://github.com/ax1an9/TexasMind/actions/workflows/ci.yml)
-![Java](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)
+![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB)
 [![License](https://img.shields.io/badge/License-MIT-2ebd85)](./LICENSE)
@@ -24,7 +24,7 @@ flowchart LR
 **Three-tier architecture:**
 
 - **Frontend** -- React 19 + Vite, 100vh zero-scroll widescreen 3-zone cockpit table, communicates via STOMP over WebSocket (SockJS) and REST APIs
-- **Backend** -- Spring Boot 2.7 + MongoDB + file-backed replay volume, manages rooms, lightweight token auth, game flow, rules enforcement, player profiles, and hand replays
+- **Backend** -- Spring Boot 3.4 + MongoDB + file-backed replay volume, manages rooms, lightweight token auth, game flow, rules enforcement, player profiles, and hand replays
 - **AI Agent** -- Python 3.11+, stateless LangChain ReAct agent (ADR-002) with explicit Pydantic `args_schema` poker tools and bounded-timeout heuristic fallback
 
 ## Key Features
@@ -218,7 +218,7 @@ React frontend with STOMP over WebSocket.
 
 | Component | Version |
 |-----------|---------|
-| JDK | 1.8+ |
+| JDK | 21+ |
 | Maven | 3.8+ |
 | Python | 3.11+ |
 | [uv](https://docs.astral.sh/uv/) | Latest |

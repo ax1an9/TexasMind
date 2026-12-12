@@ -2,7 +2,8 @@ package com.texasholdem.core.model;
 
 import java.util.Objects;
 
-public abstract class Action {
+public abstract sealed class Action
+        permits FoldAction, CheckAction, CallAction, BetAction, RaiseAction, AllInAction {
     private final String playerId;
     private final ActionType type;
     private final int amount;

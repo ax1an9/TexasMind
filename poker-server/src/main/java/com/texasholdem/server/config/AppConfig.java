@@ -22,7 +22,7 @@ import org.springframework.context.annotation.Configuration;
 import poker_agent.PokerAgentGrpc;
 import poker_agent.PokerAgentOuterClass;
 
-import javax.annotation.PreDestroy;
+import jakarta.annotation.PreDestroy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.*;
@@ -46,6 +46,9 @@ public class AppConfig {
 
     @Value("${agent.mccfr.iterations:3000}")
     private int mccfrIterations;
+
+    @Value("${poker.virtual-threads.enabled:false}")
+    private boolean virtualThreadsEnabled;
 
     private ManagedChannel grpcChannel;
     private ExecutorService aiExecutor;
@@ -105,6 +108,12 @@ public class AppConfig {
 
     @Bean(name = "aiExecutor")
     public ExecutorService aiExecutor() {
+        if (virtualThreadsEnabled) {
+            log.info("Creating virtual-thread aiExecutor");
+            this.aiExecutor = Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("poker-ai-vt-", 1).factory());
+            return this.aiExecutor;
+        }
         AtomicInteger counter = new AtomicInteger(1);
         this.aiExecutor = new ThreadPoolExecutor(
                 4, 16, 60L, TimeUnit.SECONDS,
@@ -120,6 +129,12 @@ public class AppConfig {
 
     @Bean(name = "ioExecutor")
     public ExecutorService ioExecutor() {
+        if (virtualThreadsEnabled) {
+            log.info("Creating virtual-thread ioExecutor");
+            this.ioExecutor = Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("poker-io-vt-", 1).factory());
+            return this.ioExecutor;
+        }
         AtomicInteger counter = new AtomicInteger(1);
         this.ioExecutor = new ThreadPoolExecutor(
                 2, 8, 60L, TimeUnit.SECONDS,

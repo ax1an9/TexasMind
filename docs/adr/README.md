@@ -11,3 +11,4 @@ This directory records key architectural trade-offs and constraints for TexasMin
 | [ADR-005](ADR-005-proto-single-source-and-docker-build.md) | Single-Source Protobuf & Container Build-Time Generation | Accepted |
 | [ADR-006](ADR-006-lightweight-auth-and-hand-replay.md) | Lightweight Session-Token Auth and File-Backed Hand Replay | Accepted |
 | [ADR-007](ADR-007-unified-decision-telemetry-and-pure-ai-agents.md) | Unified AI Decision Telemetry & Pure Non-LLM Agents with Dual Integration | Accepted |
+| [ADR-008](ADR-008-jdk21-spring-boot-3-and-virtual-threads.md) | Runtime Upgrade to JDK 21, Spring Boot 3.4, and Optional Virtual Threads | Accepted |
