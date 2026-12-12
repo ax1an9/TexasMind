@@ -7,6 +7,8 @@ import Player from '../components/Player';
 import PlayerHUD from '../components/PlayerHUD';
 import ActionBar from '../components/ActionBar';
 import HintPanel from '../components/HintPanel';
+import DecisionTraceCard from '../components/DecisionTraceCard';
+import { getAgentLabel } from '../utils/agentLabels';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import styles from './Game.module.css';
 
@@ -20,6 +22,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const [hint, setHint] = useState(null);
   const [isMyTurn, setIsMyTurn] = useState(false);
   const [lastPotAmount, setLastPotAmount] = useState(0);
+  const [selectedBotType, setSelectedBotType] = useState('monte_carlo');
   const prevPhaseRef = useRef(null);
 
   useEffect(() => {
@@ -197,9 +200,11 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                 <span className={styles.slotName}>
                   {p.seatId}
                   {p.host && <span className={styles.hostBadge}>{t('common:host')}</span>}
-                  {p.ai && <span className={p.agentType === 'react' ? styles.aiBadgeReact : styles.aiBadgeSimple}>
-                    {p.agentType === 'react' ? 'ReAct' : 'Simple'}
-                  </span>}
+                  {p.ai && (
+                    <span className={`${styles.aiBadge} ${styles[`aiBadge_${p.agentType || 'simple'}`] || styles.aiBadgeSimple}`}>
+                      {getAgentLabel(p.agentType || 'simple')}
+                    </span>
+                  )}
                   {p.seatId === userId && t('game:youSuffix')}
                 </span>
                 <span className={`${styles.readyStatus} ${p.ready ? styles.ready : styles.notReady}`}>
@@ -225,20 +230,27 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
             )}
             {isHost && (
               <>
-                <button
-                  className={styles.addBotBtn}
-                  onClick={() => handleAddBot('simple')}
-                  disabled={roomState.players.length >= roomState.maxPlayers}
-                >
-                  {t('game:addSimpleAI')}
-                </button>
-                <button
-                  className={styles.addBotBtnReact}
-                  onClick={() => handleAddBot('react')}
-                  disabled={roomState.players.length >= roomState.maxPlayers}
-                >
-                  {t('game:addReActAgent')}
-                </button>
+                <div className={styles.botPickerGroup}>
+                  <select
+                    className={styles.botSelect}
+                    value={selectedBotType}
+                    onChange={(e) => setSelectedBotType(e.target.value)}
+                    disabled={roomState.players.length >= roomState.maxPlayers}
+                  >
+                    <option value="simple">Simple (Heuristic)</option>
+                    <option value="monte_carlo">Monte Carlo (EV)</option>
+                    <option value="mcts">IS-MCTS (Tree Search)</option>
+                    <option value="mccfr">MCCFR (GTO Blueprint)</option>
+                    <option value="react">ReAct (LLM Agent)</option>
+                  </select>
+                  <button
+                    className={styles.addBotBtn}
+                    onClick={() => handleAddBot(selectedBotType)}
+                    disabled={roomState.players.length >= roomState.maxPlayers}
+                  >
+                    {t('game:addSelectedAI')}
+                  </button>
+                </div>
                 <button
                   className={styles.startBtn}
                   onClick={handleStartGame}
@@ -358,18 +370,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                   </div>
                   <div className={styles.aiReviewList}>
                     {gameResult.aiDecisions.map((d, idx) => (
-                      <div key={idx} className={styles.aiReviewItem}>
-                        <div className={styles.aiReviewTop}>
-                          <span className={styles.aiReviewSeat}>{d.seatId}</span>
-                          <span className={styles.aiReviewAction}>
-                            [{d.phase}] {d.actionType}{d.amount > 0 ? ` $${d.amount}` : ''}
-                          </span>
-                          <span className={styles.aiPathBadge}>
-                            {d.executionPath || 'ai'}{d.latencyMs > 0 ? ` · ${d.latencyMs}ms` : ''}
-                          </span>
-                        </div>
-                        {d.reasoning && <div className={styles.aiReviewText}>{d.reasoning}</div>}
-                      </div>
+                      <DecisionTraceCard key={idx} decision={d} compact={true} />
                     ))}
                   </div>
                 </div>

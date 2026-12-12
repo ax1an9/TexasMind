@@ -15,6 +15,7 @@
   "readyBtn": "准备",
   "addSimpleAI": "+ Simple AI",
   "addReActAgent": "+ ReAct Agent",
+  "addSelectedAI": "+ 添加 AI",
   "startNewSession": "开始新一局",
   "startGame": "开始游戏",
   "addBotHint": "请添加AI或等待其他玩家加入",

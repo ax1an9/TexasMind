@@ -1,14 +1,17 @@
 package com.texasholdem.server.room;
 
 import com.texasholdem.ai.AgentDecision;
+import com.texasholdem.ai.AgentRegistry;
 import com.texasholdem.ai.BuiltinAgent;
 import com.texasholdem.ai.HintAdvisor;
 import com.texasholdem.ai.HintResult;
+import com.texasholdem.ai.algo.GameStateSanitizer;
 import com.texasholdem.common.protocol.*;
 import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.*;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
+import com.texasholdem.server.service.DecisionTelemetryMapper;
 import com.texasholdem.server.service.GameStateProjection;
 import com.texasholdem.server.session.PlayerConnection;
 import com.texasholdem.server.stats.PlayerStatsService;
@@ -34,8 +37,7 @@ public class GameRoom {
     private final Set<String> readyPlayers = new LinkedHashSet<>();
     private final GameEngine engine = new GameEngine();
     private final HintAdvisor hintAdvisor = new HintAdvisor();
-    private final BuiltinAgent simpleAgent;
-    private final BuiltinAgent grpcAgent;
+    private final AgentRegistry agentRegistry;
     private final BroadcastService broadcastService;
     private final ReplayRecorder replayRecorder;
     private final PlayerStatsService statsService;
@@ -64,18 +66,39 @@ public class GameRoom {
                     ExecutorService aiExecutor, ExecutorService ioExecutor,
                     ScheduledExecutorService turnScheduler,
                     Consumer<String> onRoomClosed) {
+        this(roomId, name, gameConfig, broadcastService, replayRecorder, statsService,
+                buildLegacyRegistry(simpleAgent, grpcAgent), aiExecutor, ioExecutor, turnScheduler, onRoomClosed);
+    }
+
+    public GameRoom(String roomId, String name, GameConfig gameConfig,
+                    BroadcastService broadcastService, ReplayRecorder replayRecorder,
+                    PlayerStatsService statsService,
+                    AgentRegistry agentRegistry,
+                    ExecutorService aiExecutor, ExecutorService ioExecutor,
+                    ScheduledExecutorService turnScheduler,
+                    Consumer<String> onRoomClosed) {
         this.roomId = roomId;
         this.name = name;
         this.gameConfig = gameConfig;
         this.broadcastService = broadcastService;
         this.replayRecorder = replayRecorder;
         this.statsService = statsService;
-        this.simpleAgent = simpleAgent;
-        this.grpcAgent = grpcAgent;
+        this.agentRegistry = agentRegistry;
         this.aiExecutor = aiExecutor;
         this.ioExecutor = ioExecutor;
         this.turnScheduler = turnScheduler;
         this.onRoomClosed = onRoomClosed;
+    }
+
+    private static AgentRegistry buildLegacyRegistry(BuiltinAgent simpleAgent, BuiltinAgent grpcAgent) {
+        Map<String, BuiltinAgent> map = new LinkedHashMap<>();
+        if (simpleAgent != null) {
+            map.put("simple", simpleAgent);
+        }
+        if (grpcAgent != null) {
+            map.put("react", grpcAgent);
+        }
+        return new AgentRegistry(map, "simple");
     }
 
     public boolean join(PlayerConnection connection) {
@@ -181,11 +204,16 @@ public class GameRoom {
             if (!requestedBy.equals(hostId)) return false;
             if (status != RoomStatus.WAITING && status != RoomStatus.GAME_OVER) return false;
 
-            if (agentType == null) agentType = "simple";
+            if (agentType == null || agentType.trim().isEmpty()) {
+                agentType = agentRegistry.getDefaultType();
+            }
 
-            if ("react".equals(agentType) && grpcAgent == null) {
+            if (!agentRegistry.contains(agentType)) {
+                String msg = "react".equals(agentType)
+                        ? "ReAct Agent is not available. Please check the Python agent server."
+                        : "Agent type '" + agentType + "' is not available.";
                 broadcastService.sendToUser(requestedBy, "/queue/error",
-                        new ErrorMessage("ReAct Agent is not available. Please check the Python agent server.", "AGENT_UNAVAILABLE"));
+                        new ErrorMessage(msg, "AGENT_UNAVAILABLE"));
                 return false;
             }
 
@@ -333,16 +361,8 @@ public class GameRoom {
         }
 
         if (aiDecision != null) {
-            GameResultMessage.AiDecisionView view = new GameResultMessage.AiDecisionView();
-            view.setSeatId(userId);
-            view.setActionType(action.getType().name());
-            view.setAmount(action.getAmount());
-            view.setPhase(action.getPhase() != null ? action.getPhase().name() : currentGameState.getPhase().name());
-            view.setExecutionPath(aiDecision.getExecutionPath());
-            view.setConfidence(aiDecision.getConfidence());
-            view.setLatencyMs(aiDecision.getLatencyMs());
-            view.setReasoning(aiDecision.getReasoning());
-            aiDecisionsThisHand.add(view);
+            aiDecisionsThisHand.add(DecisionTelemetryMapper.toView(
+                    userId, action, currentGameState.getPhase(), aiDecision));
         }
 
         if (replayRecorder != null) {
@@ -574,8 +594,12 @@ public class GameRoom {
         if (conn.isAiAgent()) {
             final BuiltinAgent agent = selectAgent(conn);
             final String scopedGameId = roomId + ":" + seatId;
+            final GameState sanitizedSnapshot = GameStateSanitizer.sanitize(stateSnapshot, seatId);
+            final PlayerState sanitizedSelf = sanitizedSnapshot.getPlayers().stream()
+                    .filter(p -> p.getSeatId().equals(seatId))
+                    .findFirst().orElse(current);
             pendingTurnTask = turnScheduler.schedule(() -> aiExecutor.submit(() -> {
-                AgentDecision decision = agent.decideWithMeta(scopedGameId, stateSnapshot, current);
+                AgentDecision decision = agent.decideWithMeta(scopedGameId, sanitizedSnapshot, sanitizedSelf);
                 applyActionIfCurrent(expectedHand, seatId, decision.getAction(), decision);
             }), AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
         } else {
@@ -624,10 +648,7 @@ public class GameRoom {
     }
 
     private BuiltinAgent selectAgent(PlayerConnection conn) {
-        if ("react".equals(conn.getAgentType()) && grpcAgent != null) {
-            return grpcAgent;
-        }
-        return simpleAgent;
+        return agentRegistry.getOrDefault(conn.getAgentType());
     }
 
     public String getRoomId() { return roomId; }

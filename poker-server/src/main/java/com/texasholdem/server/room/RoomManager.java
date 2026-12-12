@@ -1,12 +1,11 @@
 package com.texasholdem.server.room;
 
-import com.texasholdem.ai.BuiltinAgent;
+import com.texasholdem.ai.AgentRegistry;
 import com.texasholdem.common.protocol.RoomInfo;
 import com.texasholdem.core.model.GameConfig;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
 import com.texasholdem.server.stats.PlayerStatsService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -24,24 +23,21 @@ public class RoomManager {
     private final BroadcastService broadcastService;
     private final ReplayRecorder replayRecorder;
     private final PlayerStatsService statsService;
-    private final BuiltinAgent simpleAgent;
-    private final BuiltinAgent grpcAgent;
+    private final AgentRegistry agentRegistry;
     private final ExecutorService aiExecutor;
     private final ExecutorService ioExecutor;
     private final ScheduledExecutorService turnScheduler;
 
     public RoomManager(BroadcastService broadcastService, ReplayRecorder replayRecorder,
                        PlayerStatsService statsService,
-                       @Qualifier("simpleAgent") BuiltinAgent simpleAgent,
-                       @Autowired(required = false) @Qualifier("grpcAgent") BuiltinAgent grpcAgent,
+                       AgentRegistry agentRegistry,
                        @Qualifier("aiExecutor") ExecutorService aiExecutor,
                        @Qualifier("ioExecutor") ExecutorService ioExecutor,
                        @Qualifier("turnScheduler") ScheduledExecutorService turnScheduler) {
         this.broadcastService = broadcastService;
         this.replayRecorder = replayRecorder;
         this.statsService = statsService;
-        this.simpleAgent = simpleAgent;
-        this.grpcAgent = grpcAgent;
+        this.agentRegistry = agentRegistry;
         this.aiExecutor = aiExecutor;
         this.ioExecutor = ioExecutor;
         this.turnScheduler = turnScheduler;
@@ -51,7 +47,7 @@ public class RoomManager {
         String roomId = "room_" + roomCounter.incrementAndGet();
         GameConfig config = new GameConfig(smallBlind, bigBlind, maxPlayers, startingChips);
         GameRoom room = new GameRoom(roomId, name, config, broadcastService, replayRecorder,
-                statsService, simpleAgent, grpcAgent, aiExecutor, ioExecutor, turnScheduler,
+                statsService, agentRegistry, aiExecutor, ioExecutor, turnScheduler,
                 this::removeRoom);
         rooms.put(roomId, room);
         return room;

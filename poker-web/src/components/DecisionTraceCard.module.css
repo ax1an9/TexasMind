@@ -1,0 +1,145 @@
+.card {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.compact {
+  padding: 7px 9px;
+  gap: 5px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.seat {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.action {
+  font-family: var(--font-mono);
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.badge {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--violet-soft);
+  color: #c4b5fd;
+  border: 1px solid rgba(157, 123, 242, 0.35);
+}
+
+.badge_simple {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: rgba(46, 189, 133, 0.35);
+}
+
+.badge_monte_carlo {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.badge_mcts {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.badge_mccfr {
+  background: rgba(236, 72, 153, 0.14);
+  color: #f9a8d4;
+  border-color: rgba(236, 72, 153, 0.35);
+}
+
+.metricsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.metricPill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+}
+
+.evPos { color: var(--emerald); }
+.evNeg { color: #fda4af; }
+
+.candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.candRow {
+  display: grid;
+  grid-template-columns: minmax(76px, auto) 1fr 34px minmax(0, auto);
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.candChosen {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.candLabel {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.barTrack {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(46, 189, 133, 0.7), var(--emerald));
+}
+
+.candChosen .barFill {
+  background: linear-gradient(90deg, #d4af37, #f5d36c);
+}
+
+.candPct {
+  text-align: right;
+}
+
+.candEv {
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+.summary {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}

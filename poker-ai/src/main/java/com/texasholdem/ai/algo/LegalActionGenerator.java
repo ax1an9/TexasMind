@@ -1,0 +1,129 @@
+package com.texasholdem.ai.algo;
+
+import com.texasholdem.core.model.Action;
+import com.texasholdem.core.model.AllInAction;
+import com.texasholdem.core.model.BetAction;
+import com.texasholdem.core.model.CallAction;
+import com.texasholdem.core.model.CheckAction;
+import com.texasholdem.core.model.FoldAction;
+import com.texasholdem.core.model.GameState;
+import com.texasholdem.core.model.PlayerState;
+import com.texasholdem.core.model.RaiseAction;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Generates canonical, strictly rule-legal discrete action sets for any {@link GameState}
+ * and acting {@link PlayerState}. Respects big-blind minimums, {@code minRaiseIncrement},
+ * and short-stack all-in boundaries so downstream algorithms never emit illegal actions.
+ */
+public final class LegalActionGenerator {
+    private LegalActionGenerator() {
+    }
+
+    /**
+     * Generates the standard discrete action abstraction:
+     * FOLD (when facing a bet), CHECK/CALL, ~0.5x pot bet/raise, ~1.0x pot bet/raise, and ALL_IN.
+     */
+    public static List<Action> generate(GameState state, PlayerState self) {
+        return generate(state, self, new double[]{0.5d, 1.0d});
+    }
+
+    /**
+     * Generates a compact discrete action abstraction with custom pot-fraction bet/raise sizes.
+     */
+    public static List<Action> generate(GameState state, PlayerState self, double[] potFractions) {
+        String seatId = self.getSeatId();
+        int currentBet = state.getCurrentBet();
+        int toCall = Math.max(0, currentBet - self.getRoundContribution());
+        int chips = self.getChips();
+        int maxTarget = self.getRoundContribution() + chips;
+        int pot = Math.max(1, state.getPot() != null ? state.getPot().getTotalPot() : 0);
+        int bigBlind = Math.max(1, state.getBigBlind() > 0 ? state.getBigBlind() : 2);
+        int minInc = Math.max(bigBlind, state.getMinRaiseIncrement());
+
+        Map<String, Action> unique = new LinkedHashMap<String, Action>();
+
+        if (toCall > 0) {
+            unique.put("FOLD:0", new FoldAction(seatId));
+            if (chips <= toCall) {
+                unique.put("ALL_IN:0", new AllInAction(seatId));
+                return new ArrayList<Action>(unique.values());
+            }
+            unique.put("CALL:0", new CallAction(seatId));
+        } else {
+            unique.put("CHECK:0", new CheckAction(seatId));
+            if (chips <= 0) {
+                return new ArrayList<Action>(unique.values());
+            }
+        }
+
+        if (potFractions != null) {
+            for (double frac : potFractions) {
+                Action sized = buildSizedAggressiveAction(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, frac);
+                if (sized != null) {
+                    String key = sized.getType().name() + ":" + sized.getAmount();
+                    unique.put(key, sized);
+                }
+            }
+        }
+
+        if (chips > 0) {
+            unique.put("ALL_IN:0", new AllInAction(seatId));
+        }
+
+        return new ArrayList<Action>(unique.values());
+    }
+
+    private static Action buildSizedAggressiveAction(String seatId, int currentBet, int toCall,
+                                                     int pot, int bigBlind, int minInc,
+                                                     int maxTarget, double potFraction) {
+        if (currentBet == 0) {
+            int rawBet = (int) Math.round(pot * potFraction);
+            int betAmount = Math.max(bigBlind, rawBet);
+            if (betAmount >= maxTarget) {
+                return null; // covered by ALL_IN
+            }
+            return new BetAction(seatId, betAmount);
+        } else {
+            int minRaiseTarget = currentBet + minInc;
+            if (maxTarget <= currentBet) {
+                return null;
+            }
+            if (minRaiseTarget >= maxTarget) {
+                return null; // only ALL_IN can raise
+            }
+            int effectivePot = pot + toCall;
+            int desiredTarget = currentBet + Math.max(minInc, (int) Math.round(effectivePot * potFraction));
+            int target = Math.max(minRaiseTarget, Math.min(desiredTarget, maxTarget));
+            if (target >= maxTarget) {
+                return null; // covered by ALL_IN
+            }
+            return new RaiseAction(seatId, target);
+        }
+    }
+
+    public static double computePotOdds(GameState state, PlayerState self) {
+        int toCall = Math.max(0, state.getCurrentBet() - self.getRoundContribution());
+        if (toCall <= 0) {
+            return 0.0d;
+        }
+        int effectiveCall = Math.min(toCall, self.getChips());
+        int pot = state.getPot() != null ? state.getPot().getTotalPot() : 0;
+        int denom = pot + effectiveCall;
+        return denom > 0 ? (double) effectiveCall / (double) denom : 0.0d;
+    }
+
+    public static String describeAction(Action action) {
+        if (action == null) {
+            return "NONE";
+        }
+        if (action.getAmount() > 0) {
+            return action.getType().name() + " " + action.getAmount();
+        }
+        return action.getType().name();
+    }
+}

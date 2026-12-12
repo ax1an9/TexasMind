@@ -33,5 +33,8 @@
   "replaySessions": "歷史對局",
   "replayHands": "手牌列表",
   "aiReasoningTitle": "AI 決策推理",
-  "aiNoReasoning": "本地啟發式規則決策（無自然語言推理）"
+  "aiNoReasoning": "本地啟發式規則決策（無自然語言推理）",
+  "metricEquity": "勝率",
+  "metricPotOdds": "賠率",
+  "metricSims": "採樣"
 }

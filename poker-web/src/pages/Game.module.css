@@ -554,7 +554,7 @@
   border: 1px solid var(--gold-border);
 }
 
-.aiBadgeSimple {
+.aiBadge, .aiBadgeSimple {
   font-size: 10px;
   padding: 2px 7px;
   border-radius: 999px;
@@ -562,7 +562,22 @@
   color: var(--emerald);
 }
 
-.aiBadgeReact {
+.aiBadge_monte_carlo {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+
+.aiBadge_mcts {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+}
+
+.aiBadge_mccfr {
+  background: rgba(236, 72, 153, 0.14);
+  color: #f9a8d4;
+}
+
+.aiBadgeReact, .aiBadge_react {
   font-size: 10px;
   padding: 2px 7px;
   border-radius: 999px;
@@ -593,6 +608,28 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
+}
+
+.botPickerGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.botSelect {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.botSelect:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .addBotBtn, .addBotBtnReact, .readyBtn, .unreadyBtn {

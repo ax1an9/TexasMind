@@ -73,15 +73,34 @@ public class GrpcAgentBridge implements BuiltinAgent {
             Action action = toAction(response, self.getSeatId());
             String path = response.getExecutionPath().isEmpty() ? "grpc" : response.getExecutionPath();
             String reasoning = response.getReasoning().isEmpty() ? null : response.getReasoning();
-            return new AgentDecision(action, reasoning, path, response.getConfidence(), latency);
+            return AgentDecision.builder(action, "react")
+                    .executionPath(path)
+                    .summary(reasoning)
+                    .reasoning(reasoning)
+                    .confidence(response.getConfidence())
+                    .latencyMs(latency)
+                    .detail("executionPath", path)
+                    .build();
         } catch (StatusRuntimeException e) {
             log.warn("[REACT] gRPC call failed for game={}, using fallback: {}", effectiveGameId, e.getMessage());
-            return new AgentDecision(fallback(state, self), "gRPC unavailable; used local heuristic fallback.",
-                    "fallback", 0.0, System.currentTimeMillis() - t0);
+            return AgentDecision.builder(fallback(state, self), "react")
+                    .executionPath("fallback")
+                    .summary("gRPC unavailable; used local heuristic fallback.")
+                    .reasoning("gRPC unavailable; used local heuristic fallback.")
+                    .confidence(0.0)
+                    .latencyMs(System.currentTimeMillis() - t0)
+                    .detail("fallback", Boolean.TRUE)
+                    .build();
         } catch (Exception e) {
             log.warn("[REACT] unexpected error for game={}, using fallback: {}", effectiveGameId, e.getMessage());
-            return new AgentDecision(fallback(state, self), "Unexpected error; used local heuristic fallback.",
-                    "fallback", 0.0, System.currentTimeMillis() - t0);
+            return AgentDecision.builder(fallback(state, self), "react")
+                    .executionPath("fallback")
+                    .summary("Unexpected error; used local heuristic fallback.")
+                    .reasoning("Unexpected error; used local heuristic fallback.")
+                    .confidence(0.0)
+                    .latencyMs(System.currentTimeMillis() - t0)
+                    .detail("fallback", Boolean.TRUE)
+                    .build();
         }
     }
 

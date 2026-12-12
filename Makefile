@@ -1,4 +1,4 @@
-.PHONY: help check check-boundaries proto test-java test-python install-web test-web docker-up docker-down docker-smoke
+.PHONY: help check check-boundaries proto test-java test-python install-web test-web arena docker-up docker-down docker-smoke
 
 help: ## Show available project commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -22,6 +22,10 @@ test-web: ## Run frontend ESLint and Vite production build
 	cd poker-web && npm run lint && npm run build
 
 check: check-boundaries test-java test-python test-web ## Run full verification suite (matches CI)
+
+ARENA_ARGS ?= --agents simple,monte_carlo,mcts,mccfr --hands 100 --seed 42 --show-traces 3
+arena: ## Run headless poker-core AgentArena experiment (override ARENA_ARGS="...")
+	mvn -pl poker-ai -am install -DskipTests -q -B && mvn -pl poker-ai exec:java -q -Dexec.mainClass=com.texasholdem.ai.arena.ArenaCli -Dexec.args="$(ARENA_ARGS)"
 
 docker-up: ## Build and start all 4 services in detached mode
 	docker compose up -d --build

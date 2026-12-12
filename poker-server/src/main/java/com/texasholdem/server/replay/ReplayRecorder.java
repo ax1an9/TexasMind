@@ -4,6 +4,7 @@ import com.texasholdem.ai.AgentDecision;
 import com.texasholdem.core.eval.HandEvaluator;
 import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.*;
+import com.texasholdem.server.service.DecisionTelemetryMapper;
 import com.texasholdem.server.session.PlayerConnection;
 import org.springframework.stereotype.Component;
 
@@ -91,10 +92,7 @@ public class ReplayRecorder {
             ar.setPhase(recordedPhase.name());
             ar.setTimestampMs(System.currentTimeMillis());
             if (aiMeta != null) {
-                ar.setReasoning(aiMeta.getReasoning());
-                ar.setExecutionPath(aiMeta.getExecutionPath());
-                ar.setConfidence(aiMeta.getConfidence());
-                ar.setLatencyMs(aiMeta.getLatencyMs());
+                DecisionTelemetryMapper.populateActionRecord(ar, aiMeta);
             }
             hand.getActions().add(ar);
         }

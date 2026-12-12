@@ -1,5 +1,6 @@
 package com.texasholdem.ai;
 
+import com.texasholdem.ai.algo.LegalActionGenerator;
 import com.texasholdem.core.model.Action;
 import com.texasholdem.core.model.AllInAction;
 import com.texasholdem.core.model.BetAction;
@@ -10,12 +11,47 @@ import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
 import com.texasholdem.core.model.RaiseAction;
 
+import java.util.Locale;
+
 public final class SimpleHoldemAgent implements BuiltinAgent {
+    public static final String AGENT_TYPE = "simple";
+
     private final HandStrengthEstimator estimator = new HandStrengthEstimator();
 
     @Override
     public Action decide(GameState state, PlayerState self) {
-        double strength = estimator.estimate(state, self).getStrength();
+        return decideInternal(state, self, estimator.estimate(state, self));
+    }
+
+    @Override
+    public AgentDecision decideWithMeta(String gameId, GameState state, PlayerState self) {
+        long t0 = System.currentTimeMillis();
+        HandStrengthEstimator.Estimate est = estimator.estimate(state, self);
+        Action action = decideInternal(state, self, est);
+        double potOdds = LegalActionGenerator.computePotOdds(state, self);
+        long latency = System.currentTimeMillis() - t0;
+
+        String summary = String.format(Locale.US,
+                "Heuristic strength %.0f%% (%s) vs pot odds %.0f%% -> %s",
+                est.getStrength() * 100.0d, est.getHandRankName(),
+                potOdds * 100.0d, LegalActionGenerator.describeAction(action));
+
+        return AgentDecision.builder(action, AGENT_TYPE)
+                .executionPath(AGENT_TYPE)
+                .summary(summary)
+                .reasoning(summary)
+                .confidence(Math.round(est.getStrength() * 10000.0d) / 10000.0d)
+                .latencyMs(latency)
+                .metrics(Math.round(est.getStrength() * 10000.0d) / 10000.0d,
+                        Math.round(potOdds * 10000.0d) / 10000.0d,
+                        null, null)
+                .addCandidate(new CandidateAction(action.getType().name(), action.getAmount(), 1.0d, null))
+                .detail("handRank", est.getHandRankName())
+                .build();
+    }
+
+    private Action decideInternal(GameState state, PlayerState self, HandStrengthEstimator.Estimate est) {
+        double strength = est.getStrength();
         int toCall = Math.max(0, state.getCurrentBet() - self.getRoundContribution());
 
         if (self.getChips() <= toCall) {

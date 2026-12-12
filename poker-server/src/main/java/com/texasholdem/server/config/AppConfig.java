@@ -1,13 +1,21 @@
 package com.texasholdem.server.config;
 
+import com.texasholdem.ai.AgentRegistry;
 import com.texasholdem.ai.BuiltinAgent;
 import com.texasholdem.ai.SimpleHoldemAgent;
+import com.texasholdem.ai.algo.IsMctsAgent;
+import com.texasholdem.ai.algo.MccfrAgent;
+import com.texasholdem.ai.algo.MccfrBlueprint;
+import com.texasholdem.ai.algo.MccfrTrainer;
+import com.texasholdem.ai.algo.MonteCarloAgent;
 import com.texasholdem.ai.grpc.GrpcAgentBridge;
 import com.texasholdem.ai.grpc.GrpcAgentConfig;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,6 +23,8 @@ import poker_agent.PokerAgentGrpc;
 import poker_agent.PokerAgentOuterClass;
 
 import javax.annotation.PreDestroy;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -33,6 +43,9 @@ public class AppConfig {
 
     @Value("${agent.grpc.timeout-ms:30000}")
     private int grpcTimeoutMs;
+
+    @Value("${agent.mccfr.iterations:3000}")
+    private int mccfrIterations;
 
     private ManagedChannel grpcChannel;
     private ExecutorService aiExecutor;
@@ -66,6 +79,28 @@ public class AppConfig {
     @Bean
     public BuiltinAgent builtinAgent() {
         return simpleAgent();
+    }
+
+    @Bean
+    public AgentRegistry agentRegistry(
+            @Qualifier("simpleAgent") BuiltinAgent simpleAgent,
+            @Autowired(required = false) @Qualifier("grpcAgent") BuiltinAgent grpcAgent) {
+        Map<String, BuiltinAgent> map = new LinkedHashMap<>();
+        map.put(SimpleHoldemAgent.AGENT_TYPE, simpleAgent);
+        map.put(MonteCarloAgent.AGENT_TYPE, new MonteCarloAgent());
+        map.put(IsMctsAgent.AGENT_TYPE, new IsMctsAgent());
+
+        long t0 = System.currentTimeMillis();
+        MccfrBlueprint blueprint = new MccfrTrainer().train(mccfrIterations, 42L);
+        log.info("Pre-warmed MCCFR blueprint ({} iterations, {} infosets) in {}ms",
+                mccfrIterations, blueprint.size(), System.currentTimeMillis() - t0);
+        map.put(MccfrAgent.AGENT_TYPE, new MccfrAgent(blueprint));
+
+        if (grpcAgent != null) {
+            map.put("react", grpcAgent);
+        }
+        log.info("Registered AI agents: {}", map.keySet());
+        return new AgentRegistry(map, SimpleHoldemAgent.AGENT_TYPE);
     }
 
     @Bean(name = "aiExecutor")
