@@ -63,6 +63,7 @@ class GameRoomTest {
             room.setReady("bob", true);
 
             room.startNewHand("alice");
+            room.awaitIdle();
             assertEquals(RoomStatus.PLAYING, room.getStatus());
 
             // Hint works without error
