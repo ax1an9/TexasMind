@@ -5,6 +5,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -14,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AppConfigVirtualThreadsTest {
@@ -111,6 +113,34 @@ class AppConfigVirtualThreadsTest {
             assertTrue(io.submit(() -> Thread.currentThread().isVirtual()).get(5, TimeUnit.SECONDS));
         } finally {
             config.cleanup();
+        }
+    }
+
+    @Test
+    void shutdownNowCancelsQueuedSubmitFuturesInsteadOfHanging() throws Exception {
+        BoundedVirtualThreadExecutor executor = new BoundedVirtualThreadExecutor("cancel-vt-", 1);
+        CountDownLatch holderEntered = new CountDownLatch(1);
+        CountDownLatch releaseHolder = new CountDownLatch(1);
+        try {
+            executor.submit(() -> {
+                holderEntered.countDown();
+                try {
+                    releaseHolder.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(holderEntered.await(5, TimeUnit.SECONDS));
+
+            Future<String> queued = executor.submit(() -> "never");
+            // Give the queued virtual thread a moment to park on Semaphore.acquire()
+            Thread.sleep(50);
+            executor.shutdownNow();
+
+            assertThrows(CancellationException.class, () -> queued.get(5, TimeUnit.SECONDS));
+        } finally {
+            releaseHolder.countDown();
+            executor.shutdownNow();
         }
     }
 }

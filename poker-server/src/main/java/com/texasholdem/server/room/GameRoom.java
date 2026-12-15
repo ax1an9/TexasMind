@@ -700,6 +700,20 @@ public class GameRoom {
         return agentRegistry.getOrDefault(conn.getAgentType());
     }
 
+    public void close() {
+        actor.ask(() -> {
+            if (status == RoomStatus.CLOSED) {
+                return null;
+            }
+            cancelPendingTurnTask();
+            connections.clear();
+            playerCountSnapshot = 0;
+            status = RoomStatus.CLOSED;
+            return null;
+        }, null);
+        actor.stop();
+    }
+
     public String getRoomId() { return roomId; }
     public String getName() { return name; }
     public GameConfig getGameConfig() { return gameConfig; }

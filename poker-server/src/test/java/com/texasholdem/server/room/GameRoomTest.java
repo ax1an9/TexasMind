@@ -106,20 +106,25 @@ class GameRoomTest {
                         new NoOpBroadcastService(), null, null,
                         faulty, null,
                         aiExec, ioExec, scheduler, null);
+                try {
+                    assertTrue(room.join(new PlayerConnection("alice", "alice", false)));
+                    assertTrue(room.addBot("alice", "simple"));
+                    room.startNewHand("alice");
+                    room.awaitIdle();
+                    assertEquals(RoomStatus.PLAYING, room.getStatus());
+                    // Alice (dealer/SB) calls preflop so BB (Bot_1) must act
+                    room.applyAction("alice", new CallAction("alice"));
 
-                assertTrue(room.join(new PlayerConnection("alice", "alice", false)));
-                assertTrue(room.addBot("alice", "simple"));
-                room.startNewHand("alice");
-                // Alice (dealer/SB) calls preflop so BB (Bot_1) must act
-                room.applyAction("alice", new CallAction("alice"));
-
-                long deadline = System.currentTimeMillis() + 3000;
-                while (room.getStatus() == RoomStatus.PLAYING && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(50);
-                    // If bot checked and flop started, fold alice to settle
-                    room.applyAction("alice", new com.texasholdem.core.model.FoldAction("alice"));
+                    long deadline = System.currentTimeMillis() + 3000;
+                    while (room.getStatus() == RoomStatus.PLAYING && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(50);
+                        // If bot checked and flop started, fold alice to settle
+                        room.applyAction("alice", new com.texasholdem.core.model.FoldAction("alice"));
+                    }
+                    assertEquals(RoomStatus.WAITING, room.getStatus(), "Faulty AI must fall back instead of stalling");
+                } finally {
+                    room.close();
                 }
-                assertEquals(RoomStatus.WAITING, room.getStatus(), "Faulty AI must fall back instead of stalling");
             }
         } finally {
             aiExec.shutdownNow();

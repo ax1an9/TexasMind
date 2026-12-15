@@ -103,6 +103,9 @@ class PokerMetricsTest {
 
             authService.markOffline("alice");
             assertEquals(0.0, sessionsGauge.value());
+
+            roomManager.shutdownAllRooms();
+            assertEquals(0.0, roomsGauge.value());
         } finally {
             aiExec.shutdownNow();
             ioExec.shutdownNow();

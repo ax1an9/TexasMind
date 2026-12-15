@@ -7,6 +7,7 @@ import com.texasholdem.server.metrics.PokerMetrics;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
 import com.texasholdem.server.stats.PlayerStatsService;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
@@ -116,6 +117,15 @@ public class RoomManager {
         GameRoom removed = rooms.remove(roomId);
         if (removed != null) {
             userRoomMap.entrySet().removeIf(e -> roomId.equals(e.getValue()));
+            removed.close();
         }
+    }
+
+    @PreDestroy
+    public void shutdownAllRooms() {
+        for (String roomId : new ArrayList<>(rooms.keySet())) {
+            removeRoom(roomId);
+        }
+        userRoomMap.clear();
     }
 }

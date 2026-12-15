@@ -5,12 +5,13 @@ import java.util.Objects;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Virtual-thread-per-task {@link ExecutorService} with {@link Semaphore}-based concurrency
- * backpressure (ADR-008). Waiting for a permit parks the virtual thread instead of blocking
+ * backpressure (ADR-009). Waiting for a permit parks the virtual thread instead of blocking
  * the caller thread (e.g., STOMP inbound thread or turn scheduler).
  */
 public class BoundedVirtualThreadExecutor extends AbstractExecutorService {
@@ -36,6 +37,9 @@ public class BoundedVirtualThreadExecutor extends AbstractExecutorService {
                 permits.acquire();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                if (command instanceof RunnableFuture<?> futureTask) {
+                    futureTask.cancel(false);
+                }
                 return;
             }
             try {

@@ -78,7 +78,13 @@ public class VirtualThreadRoomActor {
             command.run();
             return true;
         }
-        return mailbox.offer(command);
+        if (!mailbox.offer(command)) {
+            return false;
+        }
+        if (terminated.get() && mailbox.remove(command)) {
+            return false;
+        }
+        return true;
     }
 
     public <T> T ask(Supplier<T> supplier, T fallbackWhenStopped) {
