@@ -483,7 +483,7 @@ make docker-down        # docker compose down
 - [x] 高级 Agent 策略 -- Monte Carlo、IS-MCTS、MCCFR GTO 蓝图与无头 `AgentArena` 评测平台
 - [x] 技术栈升级（JDK 21 + Spring Boot 3.4 + `sealed Action` + 可选虚拟线程，ADR-008）
 - [ ] 多模型 A/B 对比 -- 量化不同 LLM 的牌桌表现
-- [ ] 轻量 Actor 并发模型独立分支对比与可观测性接入（Actuator + Prometheus/Grafana）
+- [x] 轻量 Actor 并发模型落地（每房间虚拟线程队列 `VirtualThreadRoomActor`，ADR-010，[5 路压测对比](docs/benchmarks/actor-concurrency-comparison.md)）与可观测性接入（Actuator + Micrometer Prometheus + 虚拟线程 Semaphore 背压，ADR-009）
 
 ## 常见问题
 

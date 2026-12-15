@@ -39,8 +39,8 @@ poker-web ──(STOMP/JSON)──► poker-server ──► poker-ai ──► 
 
 ## Critical Operational & Code Invariants
 
-- **Lock discipline (`GameRoom`)**: While holding `GameRoom.lock`, perform only fast in-memory state transitions and immutable snapshot creation. **Never** call gRPC, MongoDB, disk I/O, or `Thread.sleep` while holding the lock.
-- **Async callback validation**: Asynchronous AI or timer callbacks must capture immutable `GameState` snapshots before releasing the lock, and re-verify `handNumber` and current actor after re-acquiring the lock.
+- **Actor concurrency discipline (`GameRoom` / `VirtualThreadRoomActor`)**: All mutable room state transitions execute serially on the room's dedicated virtual-thread actor loop (ADR-010). **Never** call gRPC, MongoDB, disk I/O, or `Thread.sleep` inside an actor command; offload blocking work to `aiExecutor` / `ioExecutor` (with `Semaphore` backpressure, ADR-009).
+- **Async callback validation**: Asynchronous AI or timer callbacks must capture immutable `GameState` snapshots inside the actor loop before dispatching, and re-verify `handNumber` and current actor when the callback command runs back on the room actor.
 - **Hole-card privacy**: `GameStateProjection` must **never** expose non-viewer hole cards unless the hand genuinely reached showdown (`>= 2` non-folded players at `SHOWDOWN`/`SETTLED`).
 - **Replay access control**: `ReplayController` must enforce both session-level and per-hand participant isolation (`403 Forbidden` for non-participants) and lock `/analyze` to the authenticated caller's own seat (`userId`).
 - **Pure-domain AI invariant**: All non-LLM algorithms in `poker-ai` must depend solely on `poker-core` (zero MongoDB / opponent HUD exploitation coupling) and run on `GameStateSanitizer`-redacted snapshots.

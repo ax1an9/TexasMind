@@ -446,7 +446,7 @@ See [docs/api/server-api.md](docs/api/server-api.md) for the full WebSocket API 
 - [x] Advanced agent strategies -- Monte Carlo, IS-MCTS, MCCFR GTO blueprint & headless `AgentArena`
 - [x] Runtime upgrade (JDK 21 + Spring Boot 3.4 + `sealed Action` + optional Virtual Threads, ADR-008)
 - [ ] Multi-model A/B testing -- compare LLM performance at the table
-- [ ] Lightweight Actor concurrency comparison branch & observability (Actuator + Prometheus/Grafana)
+- [x] Lightweight Actor concurrency model (`VirtualThreadRoomActor`, ADR-010, [5-way benchmark](docs/benchmarks/actor-concurrency-comparison.md)) & observability (Actuator + Micrometer Prometheus + VT Semaphore backpressure, ADR-009)
 
 ## License
 

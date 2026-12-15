@@ -1,6 +1,6 @@
 # ADR-001: Single-Room ReentrantLock with Shared Bounded Executors
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-010](ADR-010-per-room-virtual-thread-actor.md)
 - **Date**: 2026-12-11
 
 ## Context
