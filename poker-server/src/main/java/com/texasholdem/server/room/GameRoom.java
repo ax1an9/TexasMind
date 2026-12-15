@@ -9,6 +9,7 @@ import com.texasholdem.ai.algo.GameStateSanitizer;
 import com.texasholdem.common.protocol.*;
 import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.*;
+import com.texasholdem.server.metrics.PokerMetrics;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
 import com.texasholdem.server.service.DecisionTelemetryMapper;
@@ -45,6 +46,7 @@ public class GameRoom {
     private final ExecutorService ioExecutor;
     private final ScheduledExecutorService turnScheduler;
     private final Consumer<String> onRoomClosed;
+    private final PokerMetrics metrics;
 
     private GameState currentGameState;
     private volatile RoomStatus status = RoomStatus.WAITING;
@@ -78,6 +80,18 @@ public class GameRoom {
                     ExecutorService aiExecutor, ExecutorService ioExecutor,
                     ScheduledExecutorService turnScheduler,
                     Consumer<String> onRoomClosed) {
+        this(roomId, name, gameConfig, broadcastService, replayRecorder, statsService,
+                agentRegistry, aiExecutor, ioExecutor, turnScheduler, onRoomClosed, PokerMetrics.noop());
+    }
+
+    public GameRoom(String roomId, String name, GameConfig gameConfig,
+                    BroadcastService broadcastService, ReplayRecorder replayRecorder,
+                    PlayerStatsService statsService,
+                    AgentRegistry agentRegistry,
+                    ExecutorService aiExecutor, ExecutorService ioExecutor,
+                    ScheduledExecutorService turnScheduler,
+                    Consumer<String> onRoomClosed,
+                    PokerMetrics metrics) {
         this.roomId = roomId;
         this.name = name;
         this.gameConfig = gameConfig;
@@ -89,6 +103,7 @@ public class GameRoom {
         this.ioExecutor = ioExecutor;
         this.turnScheduler = turnScheduler;
         this.onRoomClosed = onRoomClosed;
+        this.metrics = metrics != null ? metrics : PokerMetrics.noop();
     }
 
     private static AgentRegistry buildLegacyRegistry(BuiltinAgent simpleAgent, BuiltinAgent grpcAgent) {
@@ -308,6 +323,7 @@ public class GameRoom {
             long seed = System.nanoTime();
             currentGameState = engine.startNewHand(gameConfig, seats, dealerPosition, seed, handNumber);
             status = RoomStatus.PLAYING;
+            metrics.recordHandStarted();
 
             if (replayRecorder != null) {
                 replayRecorder.onHandStarted(sessionId, roomId, handNumber, currentGameState,
@@ -424,6 +440,7 @@ public class GameRoom {
     private void handleSettled() {
         cancelPendingTurnTask();
         status = RoomStatus.WAITING;
+        metrics.recordHandSettled();
 
         final GameState settledSnapshot = currentGameState;
         final String handSessionId = sessionId;
@@ -440,10 +457,13 @@ public class GameRoom {
 
         // Perform replay disk write and MongoDB stats persistence outside lock in per-room order
         lastIoTask = lastIoTask.thenRunAsync(() -> {
+            long ioStart = System.nanoTime();
+            boolean ioSuccess = true;
             if (replayRecorder != null) {
                 try {
                     replayRecorder.onHandCompleted(handSessionId, settledHandNumber, settledSnapshot, finalChips, settledPot);
                 } catch (Exception e) {
+                    ioSuccess = false;
                     log.warn("Failed to record hand replay: {}", e.getMessage());
                 }
             }
@@ -452,9 +472,11 @@ public class GameRoom {
                     statsService.processHand(handSessionId, settledHandNumber, settledSnapshot,
                             connectionsSnapshot, startingSnapshot);
                 } catch (Exception e) {
+                    ioSuccess = false;
                     log.warn("Failed to process player stats: {}", e.getMessage());
                 }
             }
+            metrics.recordSettlementIo(ioSuccess, System.nanoTime() - ioStart);
         }, ioExecutor);
 
         broadcastGameState();
@@ -612,25 +634,34 @@ public class GameRoom {
 
         if (conn.isAiAgent()) {
             final BuiltinAgent agent = selectAgent(conn);
+            final String requestedAgentType = conn.getAgentType() != null ? conn.getAgentType() : "simple";
             final String scopedGameId = roomId + ":" + seatId;
             final GameState sanitizedSnapshot = GameStateSanitizer.sanitize(stateSnapshot, seatId);
             final PlayerState sanitizedSelf = sanitizedSnapshot.getPlayers().stream()
                     .filter(p -> p.getSeatId().equals(seatId))
                     .findFirst().orElse(current);
             pendingTurnTask = turnScheduler.schedule(() -> aiExecutor.submit(() -> {
+                long startNanos = System.nanoTime();
                 AgentDecision decision = null;
                 Action chosenAction = null;
+                boolean fallback = false;
                 try {
                     decision = agent.decideWithMeta(scopedGameId, sanitizedSnapshot, sanitizedSelf);
                     chosenAction = decision != null ? decision.getAction() : null;
                 } catch (Exception e) {
+                    fallback = true;
                     log.warn("AI agent {} failed in room {} hand {}: {}",
                             seatId, roomId, expectedHand, e.getMessage());
                 }
                 if (chosenAction == null) {
+                    fallback = true;
                     chosenAction = safeFallbackAction(stateSnapshot, current);
                     decision = null;
+                } else if (decision != null && decision.getExecutionPath() != null
+                        && decision.getExecutionPath().contains("fallback")) {
+                    fallback = true;
                 }
+                metrics.recordAiDecision(requestedAgentType, fallback, System.nanoTime() - startNanos);
                 applyActionIfCurrent(expectedHand, seatId, chosenAction, decision);
             }), AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
         } else {
@@ -642,9 +673,11 @@ public class GameRoom {
 
             pendingTurnTask = turnScheduler.schedule(() -> {
                 Action fallbackAction = safeFallbackAction(stateSnapshot, current);
-                log.info("Room {} hand {} player {} timed out; applying {}",
-                        roomId, expectedHand, seatId, fallbackAction.getType());
-                applyActionIfCurrent(expectedHand, seatId, fallbackAction);
+                if (applyActionIfCurrent(expectedHand, seatId, fallbackAction)) {
+                    metrics.recordTurnTimeout();
+                    log.info("Room {} hand {} player {} timed out; applying {}",
+                            roomId, expectedHand, seatId, fallbackAction.getType());
+                }
             }, HUMAN_TURN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         }
     }
@@ -655,21 +688,22 @@ public class GameRoom {
                 : new FoldAction(actor.getSeatId());
     }
 
-    private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action) {
-        applyActionIfCurrent(expectedHand, expectedSeatId, action, null);
+    private boolean applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action) {
+        return applyActionIfCurrent(expectedHand, expectedSeatId, action, null);
     }
 
-    private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
+    private boolean applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
         lock.lock();
         try {
             if (status != RoomStatus.PLAYING || currentGameState == null || handNumber != expectedHand) {
-                return;
+                return false;
             }
             PlayerState current = currentGameState.getCurrentPlayer();
             if (current == null || !current.getSeatId().equals(expectedSeatId)) {
-                return;
+                return false;
             }
             applyActionInternal(expectedSeatId, action, aiDecision);
+            return true;
         } finally {
             lock.unlock();
         }

@@ -50,6 +50,12 @@ public class AppConfig {
     @Value("${poker.virtual-threads.enabled:false}")
     private boolean virtualThreadsEnabled;
 
+    @Value("${poker.virtual-threads.ai-max-concurrency:64}")
+    private int virtualThreadAiMaxConcurrency = 64;
+
+    @Value("${poker.virtual-threads.io-max-concurrency:64}")
+    private int virtualThreadIoMaxConcurrency = 64;
+
     private ManagedChannel grpcChannel;
     private ExecutorService aiExecutor;
     private ExecutorService ioExecutor;
@@ -109,9 +115,15 @@ public class AppConfig {
     @Bean(name = "aiExecutor")
     public ExecutorService aiExecutor() {
         if (virtualThreadsEnabled) {
-            log.info("Creating virtual-thread aiExecutor");
-            this.aiExecutor = Executors.newThreadPerTaskExecutor(
-                    Thread.ofVirtual().name("poker-ai-vt-", 1).factory());
+            if (virtualThreadAiMaxConcurrency > 0) {
+                log.info("Creating bounded virtual-thread aiExecutor (maxConcurrency={})",
+                        virtualThreadAiMaxConcurrency);
+                this.aiExecutor = new BoundedVirtualThreadExecutor("poker-ai-vt-", virtualThreadAiMaxConcurrency);
+            } else {
+                log.info("Creating unbounded virtual-thread aiExecutor");
+                this.aiExecutor = Executors.newThreadPerTaskExecutor(
+                        Thread.ofVirtual().name("poker-ai-vt-", 1).factory());
+            }
             return this.aiExecutor;
         }
         AtomicInteger counter = new AtomicInteger(1);
@@ -130,9 +142,15 @@ public class AppConfig {
     @Bean(name = "ioExecutor")
     public ExecutorService ioExecutor() {
         if (virtualThreadsEnabled) {
-            log.info("Creating virtual-thread ioExecutor");
-            this.ioExecutor = Executors.newThreadPerTaskExecutor(
-                    Thread.ofVirtual().name("poker-io-vt-", 1).factory());
+            if (virtualThreadIoMaxConcurrency > 0) {
+                log.info("Creating bounded virtual-thread ioExecutor (maxConcurrency={})",
+                        virtualThreadIoMaxConcurrency);
+                this.ioExecutor = new BoundedVirtualThreadExecutor("poker-io-vt-", virtualThreadIoMaxConcurrency);
+            } else {
+                log.info("Creating unbounded virtual-thread ioExecutor");
+                this.ioExecutor = Executors.newThreadPerTaskExecutor(
+                        Thread.ofVirtual().name("poker-io-vt-", 1).factory());
+            }
             return this.ioExecutor;
         }
         AtomicInteger counter = new AtomicInteger(1);

@@ -79,6 +79,10 @@ public class AuthService {
         }
     }
 
+    public int getOnlineUserCount() {
+        return onlineUsers.size();
+    }
+
     public void logout(String token) {
         if (token == null || token.trim().isEmpty()) return;
         String normalized = token.trim();

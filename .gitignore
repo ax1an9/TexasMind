@@ -37,6 +37,7 @@ refer/
 .codex/
 .cursor/
 .gemini/
+.omo/
 *.swp
 *.swo
 *~
