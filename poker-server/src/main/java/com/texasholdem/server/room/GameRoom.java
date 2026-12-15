@@ -21,7 +21,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 public class GameRoom {
@@ -32,7 +31,7 @@ public class GameRoom {
     private final String roomId;
     private final String name;
     private final GameConfig gameConfig;
-    private final ReentrantLock lock = new ReentrantLock();
+    private final VirtualThreadRoomActor actor;
     private final Map<String, PlayerConnection> connections = new LinkedHashMap<>();
     private final Map<String, Integer> playerChips = new LinkedHashMap<>();
     private final Set<String> readyPlayers = new LinkedHashSet<>();
@@ -50,6 +49,7 @@ public class GameRoom {
 
     private GameState currentGameState;
     private volatile RoomStatus status = RoomStatus.WAITING;
+    private volatile int playerCountSnapshot = 0;
     private int dealerPosition = 0;
     private int handNumber = 0;
     private long sessionStartTime;
@@ -95,6 +95,7 @@ public class GameRoom {
         this.roomId = roomId;
         this.name = name;
         this.gameConfig = gameConfig;
+        this.actor = new VirtualThreadRoomActor(roomId);
         this.broadcastService = broadcastService;
         this.replayRecorder = replayRecorder;
         this.statsService = statsService;
@@ -118,14 +119,14 @@ public class GameRoom {
     }
 
     public boolean join(PlayerConnection connection) {
-        lock.lock();
-        try {
+        return actor.ask(() -> {
             if (status != RoomStatus.WAITING && status != RoomStatus.GAME_OVER) return false;
             if (connections.size() >= gameConfig.getMaxPlayers()) return false;
             if (connections.containsKey(connection.getUserId())) return false;
 
             connections.put(connection.getUserId(), connection);
             playerChips.put(connection.getUserId(), gameConfig.getStartingChips());
+            playerCountSnapshot = connections.size();
 
             if (hostId == null && !connection.isAiAgent()) {
                 hostId = connection.getUserId();
@@ -138,19 +139,17 @@ public class GameRoom {
 
             broadcastRoomState();
             return true;
-        } finally {
-            lock.unlock();
-        }
+        }, false);
     }
 
-    public boolean removePlayer(String userId) {
-        boolean closed = false;
-        String closedSessionId = null;
-        CompletableFuture<Void> priorIoTask = null;
+    private record RemovalOutcome(boolean removed, boolean closed, String closedSessionId,
+                                  CompletableFuture<Void> priorIoTask) {}
 
-        lock.lock();
-        try {
-            if (!connections.containsKey(userId)) return false;
+    public boolean removePlayer(String userId) {
+        RemovalOutcome outcome = actor.ask(() -> {
+            if (!connections.containsKey(userId)) {
+                return new RemovalOutcome(false, false, null, null);
+            }
 
             // If a player leaves mid-hand while it is their turn, fold them first so the hand does not stall
             if (status == RoomStatus.PLAYING && currentGameState != null) {
@@ -172,6 +171,9 @@ public class GameRoom {
                         .orElse(null);
             }
 
+            boolean closed = false;
+            String closedSessionId = null;
+            CompletableFuture<Void> priorIoTask = null;
             long humanCount = connections.values().stream().filter(c -> !c.isAiAgent()).count();
             if (humanCount == 0) {
                 cancelPendingTurnTask();
@@ -181,27 +183,27 @@ public class GameRoom {
                 closedSessionId = sessionId;
                 priorIoTask = lastIoTask;
             }
+            playerCountSnapshot = connections.size();
 
             broadcastRoomState();
-        } finally {
-            lock.unlock();
-        }
+            return new RemovalOutcome(true, closed, closedSessionId, priorIoTask);
+        }, new RemovalOutcome(false, false, null, null));
 
-        if (closed) {
-            if (replayRecorder != null && closedSessionId != null) {
-                final String finalSessionId = closedSessionId;
-                priorIoTask.thenRunAsync(() -> replayRecorder.onSessionEnded(finalSessionId), ioExecutor);
+        if (outcome.closed()) {
+            actor.stop();
+            if (replayRecorder != null && outcome.closedSessionId() != null) {
+                final String finalSessionId = outcome.closedSessionId();
+                outcome.priorIoTask().thenRunAsync(() -> replayRecorder.onSessionEnded(finalSessionId), ioExecutor);
             }
             if (onRoomClosed != null) {
                 onRoomClosed.accept(roomId);
             }
         }
-        return true;
+        return outcome.removed();
     }
 
     public void setReady(String userId, boolean ready) {
-        lock.lock();
-        try {
+        actor.tell(() -> {
             if (status != RoomStatus.WAITING && status != RoomStatus.GAME_OVER) return;
             if (!connections.containsKey(userId)) return;
             if (connections.get(userId).isAiAgent()) return;
@@ -212,25 +214,23 @@ public class GameRoom {
                 readyPlayers.remove(userId);
             }
             broadcastRoomState();
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public boolean addBot(String requestedBy, String agentType) {
-        lock.lock();
-        try {
+        final String requestedType = agentType;
+        return actor.ask(() -> {
             if (!requestedBy.equals(hostId)) return false;
             if (status != RoomStatus.WAITING && status != RoomStatus.GAME_OVER) return false;
 
-            if (agentType == null || agentType.trim().isEmpty()) {
-                agentType = agentRegistry.getDefaultType();
-            }
+            String resolvedType = (requestedType == null || requestedType.trim().isEmpty())
+                    ? agentRegistry.getDefaultType()
+                    : requestedType;
 
-            if (!agentRegistry.contains(agentType)) {
-                String msg = "react".equals(agentType)
+            if (!agentRegistry.contains(resolvedType)) {
+                String msg = "react".equals(resolvedType)
                         ? "ReAct Agent is not available. Please check the Python agent server."
-                        : "Agent type '" + agentType + "' is not available.";
+                        : "Agent type '" + resolvedType + "' is not available.";
                 broadcastService.sendToUser(requestedBy, "/queue/error",
                         new ErrorMessage(msg, "AGENT_UNAVAILABLE"));
                 return false;
@@ -246,21 +246,19 @@ public class GameRoom {
                 botId = "Bot_" + botNum;
             }
 
-            PlayerConnection bot = new PlayerConnection(botId, botId, true, agentType);
+            PlayerConnection bot = new PlayerConnection(botId, botId, true, resolvedType);
             connections.put(botId, bot);
             playerChips.put(botId, gameConfig.getStartingChips());
             readyPlayers.add(botId);
+            playerCountSnapshot = connections.size();
 
             broadcastRoomState();
             return true;
-        } finally {
-            lock.unlock();
-        }
+        }, false);
     }
 
     public boolean removeBot(String requestedBy, String botId) {
-        lock.lock();
-        try {
+        return actor.ask(() -> {
             if (!requestedBy.equals(hostId)) return false;
             if (status != RoomStatus.WAITING && status != RoomStatus.GAME_OVER) return false;
 
@@ -270,17 +268,15 @@ public class GameRoom {
             connections.remove(botId);
             playerChips.remove(botId);
             readyPlayers.remove(botId);
+            playerCountSnapshot = connections.size();
 
             broadcastRoomState();
             return true;
-        } finally {
-            lock.unlock();
-        }
+        }, false);
     }
 
     public void startNewHand(String requestedBy) {
-        lock.lock();
-        try {
+        actor.tell(() -> {
             if (!requestedBy.equals(hostId)) return;
             if (status == RoomStatus.CLOSED || status == RoomStatus.PLAYING) return;
             if (connections.size() < 2) return;
@@ -339,18 +335,11 @@ public class GameRoom {
                 broadcastGameState();
                 handleCurrentPlayer();
             }
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public void applyAction(String userId, Action action) {
-        lock.lock();
-        try {
-            applyActionInternal(userId, action);
-        } finally {
-            lock.unlock();
-        }
+        actor.tell(() -> applyActionInternal(userId, action));
     }
 
     private void applyActionInternal(String userId, Action action) {
@@ -420,21 +409,20 @@ public class GameRoom {
         return totalContributed;
     }
 
+    private record HintSnapshot(GameState state, PlayerState self) {}
+
     public HintResult getHint(String userId) {
-        GameState snapshot;
-        PlayerState self;
-        lock.lock();
-        try {
+        HintSnapshot hs = actor.ask(() -> {
             if (currentGameState == null) return null;
-            snapshot = currentGameState;
-            self = snapshot.getPlayers().stream()
+            PlayerState self = currentGameState.getPlayers().stream()
                     .filter(p -> p.getSeatId().equals(userId))
                     .findFirst().orElse(null);
-            if (self == null) return null;
-        } finally {
-            lock.unlock();
+            return self != null ? new HintSnapshot(currentGameState, self) : null;
+        }, null);
+        if (hs == null) {
+            return null;
         }
-        return hintAdvisor.analyze(snapshot, self);
+        return hintAdvisor.analyze(hs.state(), hs.self());
     }
 
     private void handleSettled() {
@@ -506,26 +494,21 @@ public class GameRoom {
     }
 
     public void sendRoomStateToUser(String userId) {
-        lock.lock();
-        try {
+        actor.tell(() -> {
             RoomStateMessage msg = buildRoomStateMessage();
             broadcastService.sendToUser(userId, "/queue/room-state", msg);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public void fillRoomCreatedMessage(RoomCreatedMessage msg) {
-        lock.lock();
-        try {
+        actor.ask(() -> {
             RoomStateMessage state = buildRoomStateMessage();
             msg.setHostId(state.getHostId());
             msg.setPlayers(state.getPlayers());
             msg.setCanStart(state.isCanStart());
             msg.setMaxPlayers(state.getMaxPlayers());
-        } finally {
-            lock.unlock();
-        }
+            return null;
+        }, null);
     }
 
     private RoomStateMessage buildRoomStateMessage() {
@@ -673,11 +656,13 @@ public class GameRoom {
 
             pendingTurnTask = turnScheduler.schedule(() -> {
                 Action fallbackAction = safeFallbackAction(stateSnapshot, current);
-                if (applyActionIfCurrent(expectedHand, seatId, fallbackAction)) {
-                    metrics.recordTurnTimeout();
-                    log.info("Room {} hand {} player {} timed out; applying {}",
-                            roomId, expectedHand, seatId, fallbackAction.getType());
-                }
+                actor.tell(() -> {
+                    if (applyActionIfCurrentInternal(expectedHand, seatId, fallbackAction, null)) {
+                        metrics.recordTurnTimeout();
+                        log.info("Room {} hand {} player {} timed out; applying {}",
+                                roomId, expectedHand, seatId, fallbackAction.getType());
+                    }
+                });
             }, HUMAN_TURN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         }
     }
@@ -688,25 +673,20 @@ public class GameRoom {
                 : new FoldAction(actor.getSeatId());
     }
 
-    private boolean applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action) {
-        return applyActionIfCurrent(expectedHand, expectedSeatId, action, null);
+    private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
+        actor.tell(() -> applyActionIfCurrentInternal(expectedHand, expectedSeatId, action, aiDecision));
     }
 
-    private boolean applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
-        lock.lock();
-        try {
-            if (status != RoomStatus.PLAYING || currentGameState == null || handNumber != expectedHand) {
-                return false;
-            }
-            PlayerState current = currentGameState.getCurrentPlayer();
-            if (current == null || !current.getSeatId().equals(expectedSeatId)) {
-                return false;
-            }
-            applyActionInternal(expectedSeatId, action, aiDecision);
-            return true;
-        } finally {
-            lock.unlock();
+    private boolean applyActionIfCurrentInternal(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
+        if (status != RoomStatus.PLAYING || currentGameState == null || handNumber != expectedHand) {
+            return false;
         }
+        PlayerState current = currentGameState.getCurrentPlayer();
+        if (current == null || !current.getSeatId().equals(expectedSeatId)) {
+            return false;
+        }
+        applyActionInternal(expectedSeatId, action, aiDecision);
+        return true;
     }
 
     private void cancelPendingTurnTask() {
@@ -724,7 +704,9 @@ public class GameRoom {
     public String getName() { return name; }
     public GameConfig getGameConfig() { return gameConfig; }
     public RoomStatus getStatus() { return status; }
-    public String getHostId() { lock.lock(); try { return hostId; } finally { lock.unlock(); } }
-    public int getPlayerCount() { lock.lock(); try { return connections.size(); } finally { lock.unlock(); } }
-    public Set<String> getPlayerIds() { lock.lock(); try { return new LinkedHashSet<>(connections.keySet()); } finally { lock.unlock(); } }
+    public String getHostId() { return actor.ask(() -> hostId, null); }
+    public int getPlayerCount() { return playerCountSnapshot; }
+    public Set<String> getPlayerIds() { return actor.ask(() -> new LinkedHashSet<>(connections.keySet()), Collections.emptySet()); }
+    boolean isActorAlive() { return actor.isAlive(); }
+    void awaitIdle() { actor.ask(() -> null, null); }
 }
