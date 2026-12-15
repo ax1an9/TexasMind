@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -55,6 +56,27 @@ class VirtualThreadRoomActorTest {
         } finally {
             callers.shutdownNow();
             actor.stop();
+        }
+    }
+
+    @Test
+    void concurrentAskAndStopNeverDeadlocks() throws Exception {
+        ExecutorService callers = Executors.newFixedThreadPool(8);
+        try {
+            for (int round = 0; round < 50; round++) {
+                VirtualThreadRoomActor actor = new VirtualThreadRoomActor("room_race_" + round);
+                List<Future<Integer>> futures = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    futures.add(callers.submit(() -> actor.ask(() -> 1, -1)));
+                }
+                actor.stop();
+                for (Future<Integer> f : futures) {
+                    int result = f.get(5, TimeUnit.SECONDS);
+                    assertTrue(result == 1 || result == -1);
+                }
+            }
+        } finally {
+            callers.shutdownNow();
         }
     }
 }

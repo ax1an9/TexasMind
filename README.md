@@ -381,6 +381,10 @@ memory:
 | `agent.grpc.port` | `9090` | Agent gRPC port |
 | `agent.grpc.timeout-ms` | `4000` | Decision timeout (ms), falls back on timeout |
 | `poker.virtual-threads.enabled` | `false` | Enable JDK 21 virtual threads for `aiExecutor` and `ioExecutor` (ADR-008) |
+| `poker.virtual-threads.ai-max-concurrency` | `64` | Semaphore concurrency cap for virtual-thread `aiExecutor` (`<= 0` for unbounded, ADR-009) |
+| `poker.virtual-threads.io-max-concurrency` | `64` | Semaphore concurrency cap for virtual-thread `ioExecutor` (`<= 0` for unbounded, ADR-009) |
+
+Observability endpoints (Actuator + Micrometer Prometheus, ADR-009): `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` (expose internally only; `poker-web/nginx.conf` does not proxy `/actuator/`).
 
 ## gRPC Service Definition
 

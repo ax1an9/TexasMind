@@ -22,6 +22,7 @@ public class VirtualThreadRoomActor {
     private final String roomId;
     private final BlockingQueue<Runnable> mailbox = new LinkedBlockingQueue<>();
     private final AtomicBoolean stopped = new AtomicBoolean(false);
+    private final AtomicBoolean terminated = new AtomicBoolean(false);
     private final Thread actorThread;
 
     public VirtualThreadRoomActor(String roomId) {
@@ -32,31 +33,37 @@ public class VirtualThreadRoomActor {
     }
 
     private void eventLoop() {
-        while (true) {
-            try {
-                Runnable task = mailbox.take();
-                if (task == POISON_PILL) {
-                    break;
-                }
-                task.run();
-            } catch (InterruptedException e) {
-                if (stopped.get()) {
-                    break;
-                }
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Throwable t) {
-                log.error("Unhandled error in VirtualThreadRoomActor for room {}", roomId, t);
-            }
-        }
-        // Fail/drain any straggler tasks enqueued concurrently with stop()
-        Runnable leftover;
-        while ((leftover = mailbox.poll()) != null) {
-            if (leftover != POISON_PILL) {
+        try {
+            while (true) {
                 try {
-                    leftover.run();
+                    Runnable task = mailbox.take();
+                    if (task == POISON_PILL) {
+                        break;
+                    }
+                    task.run();
+                } catch (InterruptedException e) {
+                    if (stopped.get()) {
+                        break;
+                    }
+                    Thread.currentThread().interrupt();
+                    break;
                 } catch (Throwable t) {
-                    log.debug("Error draining leftover task for closed room {}: {}", roomId, t.getMessage());
+                    log.error("Unhandled error in VirtualThreadRoomActor for room {}", roomId, t);
+                }
+            }
+        } finally {
+            // Publish termination before final drain so concurrent ask() callers can never hang:
+            // tasks enqueued before terminated=true are drained here; tasks enqueued after will
+            // see terminated=true and remove themselves (or be completed if already polled).
+            terminated.set(true);
+            Runnable leftover;
+            while ((leftover = mailbox.poll()) != null) {
+                if (leftover != POISON_PILL) {
+                    try {
+                        leftover.run();
+                    } catch (Throwable t) {
+                        log.debug("Error draining leftover task for closed room {}: {}", roomId, t.getMessage());
+                    }
                 }
             }
         }
@@ -64,7 +71,7 @@ public class VirtualThreadRoomActor {
 
     public boolean tell(Runnable command) {
         Objects.requireNonNull(command, "command");
-        if (stopped.get()) {
+        if (stopped.get() || terminated.get()) {
             return false;
         }
         if (Thread.currentThread() == actorThread) {
@@ -79,22 +86,24 @@ public class VirtualThreadRoomActor {
         if (Thread.currentThread() == actorThread) {
             return supplier.get();
         }
-        if (stopped.get()) {
+        if (stopped.get() || terminated.get()) {
             return fallbackWhenStopped;
         }
         CompletableFuture<T> future = new CompletableFuture<>();
-        boolean enqueued = mailbox.offer(() -> {
+        Runnable task = () -> {
             try {
                 future.complete(supplier.get());
             } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
-        });
-        if (!enqueued) {
+        };
+        if (!mailbox.offer(task)) {
             return fallbackWhenStopped;
         }
-        // Guard against race where stop() ran before our task could be consumed
-        if (stopped.get() && !actorThread.isAlive() && !future.isDone()) {
+        // Race-free termination guard: if eventLoop already set terminated=true and finished
+        // draining, removing task succeeds and we return fallback immediately; if removal fails,
+        // eventLoop has already polled task and will complete the future.
+        if (terminated.get() && mailbox.remove(task)) {
             return fallbackWhenStopped;
         }
         try {

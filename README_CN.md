@@ -387,6 +387,10 @@ memory:
 | `agent.grpc.port` | `9090` | Agent gRPC 端口 |
 | `agent.grpc.timeout-ms` | `4000` | 决策超时（毫秒），超时自动回退 |
 | `poker.virtual-threads.enabled` | `false` | 为 `aiExecutor` / `ioExecutor` 启用 JDK 21 虚拟线程（ADR-008） |
+| `poker.virtual-threads.ai-max-concurrency` | `64` | 虚拟线程 `aiExecutor` 的 `Semaphore` 并发上限（`<= 0` 表示无界，ADR-009） |
+| `poker.virtual-threads.io-max-concurrency` | `64` | 虚拟线程 `ioExecutor` 的 `Semaphore` 并发上限（`<= 0` 表示无界，ADR-009） |
+
+可观测性端点（Actuator + Micrometer Prometheus，ADR-009）：`/actuator/health`、`/actuator/metrics`、`/actuator/prometheus`（建议仅内网访问，`poker-web/nginx.conf` 默认不对外代理 `/actuator/`）。
 
 ## gRPC 服务定义
 
