@@ -31,9 +31,10 @@ public class GameRoom {
     private final String roomId;
     private final String name;
     private final GameConfig gameConfig;
+    private final RoomModePolicy modePolicy;
+    private final RoomChipLedger chipLedger = new RoomChipLedger();
     private final VirtualThreadRoomActor actor;
     private final Map<String, PlayerConnection> connections = new LinkedHashMap<>();
-    private final Map<String, Integer> playerChips = new LinkedHashMap<>();
     private final Set<String> readyPlayers = new LinkedHashSet<>();
     private final GameEngine engine = new GameEngine();
     private final HintAdvisor hintAdvisor = new HintAdvisor();
@@ -50,13 +51,13 @@ public class GameRoom {
     private GameState currentGameState;
     private volatile RoomStatus status = RoomStatus.WAITING;
     private volatile int playerCountSnapshot = 0;
-    private int dealerPosition = 0;
+    private String lastDealerSeatId;
+    private int lastDealerPhysicalIndex = 0;
     private int handNumber = 0;
     private long sessionStartTime;
     private String sessionId;
     private String hostId;
     private Map<String, Integer> startingChipsThisHand = new LinkedHashMap<>();
-    private Map<String, Integer> sessionStartingChips = new LinkedHashMap<>();
     private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
     private long turnSequence = 0;
@@ -93,9 +94,24 @@ public class GameRoom {
                     ScheduledExecutorService turnScheduler,
                     Consumer<String> onRoomClosed,
                     PokerMetrics metrics) {
+        this(roomId, name, gameConfig, RoomModePolicyFactory.create(RoomMode.TOURNAMENT),
+                broadcastService, replayRecorder, statsService,
+                agentRegistry, aiExecutor, ioExecutor, turnScheduler, onRoomClosed, metrics);
+    }
+
+    public GameRoom(String roomId, String name, GameConfig gameConfig,
+                    RoomModePolicy modePolicy,
+                    BroadcastService broadcastService, ReplayRecorder replayRecorder,
+                    PlayerStatsService statsService,
+                    AgentRegistry agentRegistry,
+                    ExecutorService aiExecutor, ExecutorService ioExecutor,
+                    ScheduledExecutorService turnScheduler,
+                    Consumer<String> onRoomClosed,
+                    PokerMetrics metrics) {
         this.roomId = roomId;
         this.name = name;
         this.gameConfig = gameConfig;
+        this.modePolicy = modePolicy != null ? modePolicy : RoomModePolicyFactory.create(RoomMode.TOURNAMENT);
         this.actor = new VirtualThreadRoomActor(roomId);
         this.broadcastService = broadcastService;
         this.replayRecorder = replayRecorder;
@@ -126,7 +142,7 @@ public class GameRoom {
             if (connections.containsKey(connection.getUserId())) return false;
 
             connections.put(connection.getUserId(), connection);
-            playerChips.put(connection.getUserId(), gameConfig.getStartingChips());
+            chipLedger.registerSeat(connection.getUserId(), gameConfig.getStartingChips());
             playerCountSnapshot = connections.size();
 
             if (hostId == null && !connection.isAiAgent()) {
@@ -161,8 +177,12 @@ public class GameRoom {
             }
 
             connections.remove(userId);
-            playerChips.remove(userId);
             readyPlayers.remove(userId);
+            if (handNumber > 0) {
+                chipLedger.recordDeparture(userId);
+            } else {
+                chipLedger.removePreSessionSeat(userId);
+            }
 
             if (userId.equals(hostId)) {
                 hostId = connections.entrySet().stream()
@@ -208,6 +228,7 @@ public class GameRoom {
             if (status != RoomStatus.WAITING && status != RoomStatus.GAME_OVER) return;
             if (!connections.containsKey(userId)) return;
             if (connections.get(userId).isAiAgent()) return;
+            if (status == RoomStatus.WAITING && chipLedger.isEliminated(userId)) return;
 
             if (ready) {
                 readyPlayers.add(userId);
@@ -249,7 +270,7 @@ public class GameRoom {
 
             PlayerConnection bot = new PlayerConnection(botId, botId, true, resolvedType);
             connections.put(botId, bot);
-            playerChips.put(botId, gameConfig.getStartingChips());
+            chipLedger.registerSeat(botId, gameConfig.getStartingChips());
             readyPlayers.add(botId);
             playerCountSnapshot = connections.size();
 
@@ -267,8 +288,12 @@ public class GameRoom {
             if (bot == null || !bot.isAiAgent()) return false;
 
             connections.remove(botId);
-            playerChips.remove(botId);
             readyPlayers.remove(botId);
+            if (handNumber > 0) {
+                chipLedger.recordDeparture(botId);
+            } else {
+                chipLedger.removePreSessionSeat(botId);
+            }
             playerCountSnapshot = connections.size();
 
             broadcastRoomState();
@@ -282,21 +307,33 @@ public class GameRoom {
             if (status == RoomStatus.CLOSED || status == RoomStatus.PLAYING) return;
             if (connections.size() < 2) return;
 
-            for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
-                if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
-                    return;
-                }
-            }
-
             if (status == RoomStatus.GAME_OVER) {
+                for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+                    if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
+                        return;
+                    }
+                }
                 scheduleSessionEnded(sessionId);
                 sessionId = null;
                 status = RoomStatus.WAITING;
                 handNumber = 0;
-                dealerPosition = 0;
-                sessionStartingChips.clear();
-                for (String pid : playerChips.keySet()) {
-                    playerChips.put(pid, gameConfig.getStartingChips());
+                lastDealerSeatId = null;
+                lastDealerPhysicalIndex = 0;
+                chipLedger.resetForNewSession(connections.keySet(), gameConfig.getStartingChips());
+                for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+                    if (entry.getValue().isAiAgent() || entry.getKey().equals(hostId)) {
+                        readyPlayers.add(entry.getKey());
+                    }
+                }
+            }
+
+            List<String> eligibleSeatIds = selectEligibleSeatIds();
+            if (eligibleSeatIds.size() < 2) return;
+
+            for (String seatId : eligibleSeatIds) {
+                PlayerConnection conn = connections.get(seatId);
+                if (conn != null && !conn.isAiAgent() && !readyPlayers.contains(seatId)) {
+                    return;
                 }
             }
 
@@ -304,23 +341,24 @@ public class GameRoom {
             if (handNumber == 1) {
                 sessionId = roomId + "_" + System.currentTimeMillis();
                 sessionStartTime = System.currentTimeMillis();
-                sessionStartingChips.clear();
-                sessionStartingChips.putAll(playerChips);
+                chipLedger.ensureSessionInitialized(connections.keySet(), gameConfig.getStartingChips());
             }
 
+            int dealerIndexInActive = selectDealerIndexAndAdvance(eligibleSeatIds);
+
             List<PlayerState> seats = new ArrayList<>();
-            List<String> seatOrder = new ArrayList<>(connections.keySet());
             startingChipsThisHand.clear();
-            for (String userId : seatOrder) {
-                int chips = playerChips.getOrDefault(userId, gameConfig.getStartingChips());
+            for (String userId : eligibleSeatIds) {
+                int chips = chipLedger.getChips(userId, gameConfig.getStartingChips());
                 startingChipsThisHand.put(userId, chips);
                 seats.add(new PlayerState(userId, chips));
             }
+            chipLedger.recordHandStartChips(startingChipsThisHand);
 
             lastPotAmount = 0;
             aiDecisionsThisHand.clear();
             long seed = System.nanoTime();
-            currentGameState = engine.startNewHand(gameConfig, seats, dealerPosition, seed, handNumber);
+            currentGameState = engine.startNewHand(gameConfig, seats, dealerIndexInActive, seed, handNumber);
             status = RoomStatus.PLAYING;
             metrics.recordHandStarted();
 
@@ -444,10 +482,8 @@ public class GameRoom {
         final Map<String, Integer> startingSnapshot = new HashMap<>(startingChipsThisHand);
         final Map<String, PlayerConnection> connectionsSnapshot = new LinkedHashMap<>(connections);
 
+        chipLedger.syncAfterHand(settledSnapshot);
         for (PlayerState p : settledSnapshot.getPlayers()) {
-            if (connections.containsKey(p.getSeatId())) {
-                playerChips.put(p.getSeatId(), p.getChips());
-            }
             finalChips.put(p.getSeatId(), p.getChips());
         }
 
@@ -484,22 +520,64 @@ public class GameRoom {
         broadcastGameState();
         broadcastGameResult();
 
-        boolean anyBusted = false;
-        for (PlayerState p : settledSnapshot.getPlayers()) {
-            if (p.getChips() <= 0 && connections.containsKey(p.getSeatId())) {
-                log.info("Player {} busted with {} chips", p.getSeatId(), p.getChips());
-                anyBusted = true;
-            }
+        RoomModePolicy.SettlementDecision decision = modePolicy.evaluateAfterHand(
+                settledSnapshot, chipLedger, connections);
+        for (String eliminatedId : decision.newlyEliminatedSeatIds()) {
+            readyPlayers.remove(eliminatedId);
+            log.info("Player {} eliminated in room {} (mode={})", eliminatedId, roomId, modePolicy.getModeId());
         }
 
-        if (anyBusted) {
+        if (decision.gameOver()) {
             status = RoomStatus.GAME_OVER;
+            if (hostId != null && connections.containsKey(hostId)) {
+                readyPlayers.add(hostId);
+            }
+            for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+                if (entry.getValue().isAiAgent()) {
+                    readyPlayers.add(entry.getKey());
+                }
+            }
             broadcastSessionSummary();
-        } else if (!connections.isEmpty()) {
-            dealerPosition = (dealerPosition + 1) % connections.size();
         }
 
         broadcastRoomState();
+    }
+
+    private List<String> selectEligibleSeatIds() {
+        List<String> eligible = new ArrayList<>();
+        for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+            String seatId = entry.getKey();
+            if (modePolicy.isSeatEligibleForHand(seatId, chipLedger, entry.getValue())) {
+                eligible.add(seatId);
+            }
+        }
+        return eligible;
+    }
+
+    private int selectDealerIndexAndAdvance(List<String> eligibleSeatIds) {
+        List<String> physicalSeats = new ArrayList<>(connections.keySet());
+        String chosenDealerId;
+        if (lastDealerSeatId == null) {
+            chosenDealerId = eligibleSeatIds.get(0);
+        } else {
+            Set<String> eligibleSet = new HashSet<>(eligibleSeatIds);
+            int physicalSize = physicalSeats.size();
+            int lastIdx = physicalSeats.indexOf(lastDealerSeatId);
+            int startIdx = (lastIdx >= 0)
+                    ? (lastIdx + 1) % physicalSize
+                    : Math.floorMod(lastDealerPhysicalIndex, physicalSize);
+            chosenDealerId = eligibleSeatIds.get(0);
+            for (int offset = 0; offset < physicalSize; offset++) {
+                String candidate = physicalSeats.get((startIdx + offset) % physicalSize);
+                if (eligibleSet.contains(candidate)) {
+                    chosenDealerId = candidate;
+                    break;
+                }
+            }
+        }
+        lastDealerSeatId = chosenDealerId;
+        lastDealerPhysicalIndex = physicalSeats.indexOf(chosenDealerId);
+        return eligibleSeatIds.indexOf(chosenDealerId);
     }
 
     private void broadcastRoomState() {
@@ -521,6 +599,7 @@ public class GameRoom {
             msg.setPlayers(state.getPlayers());
             msg.setCanStart(state.isCanStart());
             msg.setMaxPlayers(state.getMaxPlayers());
+            msg.setGameMode(state.getGameMode());
             return null;
         }, null);
     }
@@ -532,33 +611,47 @@ public class GameRoom {
             PlayerConnection conn = entry.getValue();
             boolean isReady = readyPlayers.contains(pid);
             boolean isHost = pid.equals(hostId);
-            slots.add(new RoomStateMessage.PlayerSlot(pid, isReady, conn.isAiAgent(), isHost, conn.getAgentType()));
+            RoomStateMessage.PlayerSlot slot = new RoomStateMessage.PlayerSlot(
+                    pid, isReady, conn.isAiAgent(), isHost, conn.getAgentType());
+            slot.setChips(chipLedger.getChips(pid, gameConfig.getStartingChips()));
+            slot.setEliminated(chipLedger.isEliminated(pid));
+            slots.add(slot);
         }
 
         boolean allReady = true;
-        for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
-            if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
-                allReady = false;
-                break;
+        int startableSeatCount;
+        if (status == RoomStatus.GAME_OVER) {
+            startableSeatCount = connections.size();
+            for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+                if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
+                    allReady = false;
+                    break;
+                }
+            }
+        } else {
+            List<String> eligibleSeatIds = selectEligibleSeatIds();
+            startableSeatCount = eligibleSeatIds.size();
+            for (String seatId : eligibleSeatIds) {
+                PlayerConnection conn = connections.get(seatId);
+                if (conn != null && !conn.isAiAgent() && !readyPlayers.contains(seatId)) {
+                    allReady = false;
+                    break;
+                }
             }
         }
         long humanCount = connections.values().stream().filter(c -> !c.isAiAgent()).count();
-        boolean canStart = allReady && humanCount >= 1 && connections.size() >= 2;
+        boolean canStart = allReady && humanCount >= 1 && startableSeatCount >= 2;
 
-        return new RoomStateMessage(roomId, name, hostId, slots, canStart,
+        RoomStateMessage msg = new RoomStateMessage(roomId, name, hostId, slots, canStart,
                 gameConfig.getMaxPlayers());
+        msg.setGameMode(modePolicy.getModeId());
+        return msg;
     }
 
     private void broadcastSessionSummary() {
-        log.info("Broadcasting session summary for room {}, {} hands played", roomId, handNumber);
-        List<SessionSummaryMessage.PlayerSummary> summaries = new ArrayList<>();
-        for (Map.Entry<String, Integer> entry : playerChips.entrySet()) {
-            String seatId = entry.getKey();
-            int chips = entry.getValue();
-            int starting = sessionStartingChips.getOrDefault(seatId, gameConfig.getStartingChips());
-            summaries.add(new SessionSummaryMessage.PlayerSummary(
-                    seatId, starting, chips, chips - starting, chips <= 0));
-        }
+        log.info("Broadcasting session summary for room {}, {} hands played (mode={}, zeroSum={})",
+                roomId, handNumber, modePolicy.getModeId(), chipLedger.verifyGlobalZeroSum());
+        List<SessionSummaryMessage.PlayerSummary> summaries = modePolicy.buildSessionSummary(chipLedger);
 
         long duration = System.currentTimeMillis() - sessionStartTime;
         SessionSummaryMessage msg = new SessionSummaryMessage(roomId, handNumber, duration, summaries);
@@ -711,12 +804,12 @@ public class GameRoom {
         if (currentBet == 0 && chips > 0) {
             validActions.add("BET");
             minAmount = Math.min(Math.max(1, state.getBigBlind()), maxTarget);
-        } else if (currentBet > 0 && chips > toCall && maxTarget > currentBet) {
+        } else if (currentBet > 0 && chips > toCall && maxTarget > currentBet && current.canReopenRaise()) {
             validActions.add("RAISE");
             int minIncrement = Math.max(1, state.getMinRaiseIncrement());
             minAmount = Math.min(currentBet + minIncrement, maxTarget);
         }
-        if (chips > 0) {
+        if (chips > 0 && (current.canReopenRaise() || maxTarget <= currentBet)) {
             validActions.add("ALL_IN");
         }
         msg.setValidActions(validActions);
@@ -798,10 +891,15 @@ public class GameRoom {
     public String getRoomId() { return roomId; }
     public String getName() { return name; }
     public GameConfig getGameConfig() { return gameConfig; }
+    public RoomMode getRoomMode() { return modePolicy.getMode(); }
     public RoomStatus getStatus() { return status; }
     public String getHostId() { return actor.ask(() -> hostId, null); }
     public int getPlayerCount() { return playerCountSnapshot; }
     public Set<String> getPlayerIds() { return actor.ask(() -> new LinkedHashSet<>(connections.keySet()), Collections.emptySet()); }
+    String getLastDealerSeatId() { return actor.ask(() -> lastDealerSeatId, null); }
+    int getPlayerChips(String userId) { return actor.ask(() -> chipLedger.getChips(userId, 0), 0); }
+    boolean isPlayerEliminated(String userId) { return actor.ask(() -> chipLedger.isEliminated(userId), false); }
+    GameState getCurrentGameStateSnapshot() { return actor.ask(() -> currentGameState, null); }
     boolean isActorAlive() { return actor.isAlive(); }
     void awaitIdle() { actor.ask(() -> null, null); }
 }

@@ -7,6 +7,8 @@ import com.texasholdem.ai.SimpleHoldemAgent;
 import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.Action;
 import com.texasholdem.core.model.ActionType;
+import com.texasholdem.core.model.AllInAction;
+import com.texasholdem.core.model.CallAction;
 import com.texasholdem.core.model.Card;
 import com.texasholdem.core.model.GameConfig;
 import com.texasholdem.core.model.GamePhase;
@@ -132,5 +134,64 @@ class PureAlgorithmsTest {
 
         Action action = new SimpleHoldemAgent().decide(state, hero);
         assertEquals(ActionType.FOLD, action.getType());
+    }
+
+    @Test
+    void cappedPlayerNeverEmitsRaiseOrOverCallAllInAcrossAllAgents() {
+        GameEngine engine = new GameEngine();
+        GameConfig config = new GameConfig(10, 20, 6, 200);
+        List<PlayerState> seats = Arrays.asList(
+                new PlayerState("P0", 200),
+                new PlayerState("P1", 30),
+                new PlayerState("P2", 200)
+        );
+        GameState state = engine.startNewHand(config, seats, 0, 42L, 1);
+        state = engine.applyAction(state, new CallAction("P0"));
+        state = engine.applyAction(state, new AllInAction("P1"));
+        state = engine.applyAction(state, new CallAction("P2"));
+
+        // Give P0 Pocket Aces so every aggressive agent strongly wants to raise
+        List<PlayerState> boostedPlayers = Arrays.asList(
+                state.getPlayers().get(0).withHoleCards(Arrays.asList(Card.of("As"), Card.of("Ah"))),
+                state.getPlayers().get(1),
+                state.getPlayers().get(2)
+        );
+        GameState cappedState = new GameState(
+                state.getPhase(), state.getBoard(), boostedPlayers, state.getPot(), state.getActionHistory(),
+                state.getDealerPosition(), state.getCurrentPlayerPosition(), state.getCurrentBet(),
+                state.getHandNumber(), state.getRoundNumber(), state.getDeck(), state.getDeckIndex(),
+                state.getBigBlind(), state.getMinRaiseIncrement(), state.getLastFullRaiseBet());
+
+        PlayerState actor = cappedState.getCurrentPlayer();
+        assertFalse(actor.canReopenRaise());
+
+        List<Action> legal = LegalActionGenerator.generate(cappedState, actor);
+        assertEquals(2, legal.size());
+        for (Action a : legal) {
+            assertTrue(a.getType() == ActionType.FOLD || a.getType() == ActionType.CALL);
+            assertNotNull(engine.applyAction(cappedState, a));
+        }
+
+        Action[] slots = MccfrAbstraction.mapLegalSlots(cappedState, actor, true);
+        assertNull(slots[MccfrAbstraction.SLOT_BET_SMALL]);
+        assertNull(slots[MccfrAbstraction.SLOT_BET_MED]);
+        assertNull(slots[MccfrAbstraction.SLOT_BET_OVER]);
+        assertNull(slots[MccfrAbstraction.SLOT_ALL_IN]);
+
+        GameState sanitized = GameStateSanitizer.sanitize(cappedState, actor.getSeatId());
+        PlayerState sanitizedSelf = sanitized.getCurrentPlayer();
+        MccfrBlueprint bp = new MccfrTrainer().train(500, 7L);
+        List<BuiltinAgent> agents = Arrays.<BuiltinAgent>asList(
+                new SimpleHoldemAgent(),
+                new MonteCarloAgent(40, 0.45d, new Random(1L)),
+                new IsMctsAgent(4, 10, 100L, 1.414d, new Random(2L)),
+                new MccfrAgent(bp, new Random(3L))
+        );
+        for (BuiltinAgent agent : agents) {
+            Action chosen = agent.decide(sanitized, sanitizedSelf);
+            assertTrue(chosen.getType() == ActionType.FOLD || chosen.getType() == ActionType.CALL,
+                    "Capped agent " + agent.getClass().getSimpleName() + " must not raise/all-in, got " + chosen.getType());
+            assertNotNull(engine.applyAction(cappedState, chosen));
+        }
     }
 }

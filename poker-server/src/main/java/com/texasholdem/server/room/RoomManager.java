@@ -2,6 +2,7 @@ package com.texasholdem.server.room;
 
 import com.texasholdem.ai.AgentRegistry;
 import com.texasholdem.common.protocol.RoomInfo;
+import com.texasholdem.common.protocol.RoomMode;
 import com.texasholdem.core.model.GameConfig;
 import com.texasholdem.server.metrics.PokerMetrics;
 import com.texasholdem.server.replay.ReplayRecorder;
@@ -61,9 +62,15 @@ public class RoomManager {
     }
 
     public GameRoom createRoom(String name, int maxPlayers, int smallBlind, int bigBlind, int startingChips) {
+        return createRoom(name, maxPlayers, smallBlind, bigBlind, startingChips, RoomMode.TOURNAMENT, 0);
+    }
+
+    public GameRoom createRoom(String name, int maxPlayers, int smallBlind, int bigBlind,
+                               int startingChips, RoomMode mode, int ante) {
         String roomId = "room_" + roomCounter.incrementAndGet();
-        GameConfig config = new GameConfig(smallBlind, bigBlind, maxPlayers, startingChips);
-        GameRoom room = new GameRoom(roomId, name, config, broadcastService, replayRecorder,
+        GameConfig config = new GameConfig(smallBlind, bigBlind, maxPlayers, startingChips, ante);
+        RoomModePolicy policy = RoomModePolicyFactory.create(mode);
+        GameRoom room = new GameRoom(roomId, name, config, policy, broadcastService, replayRecorder,
                 statsService, agentRegistry, aiExecutor, ioExecutor, turnScheduler,
                 this::removeRoom, metrics);
         rooms.put(roomId, room);

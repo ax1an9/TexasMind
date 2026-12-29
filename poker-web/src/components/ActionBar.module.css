@@ -13,6 +13,17 @@
   padding: 18px 0;
 }
 
+.cappedHint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--gold);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  text-align: center;
+}
+
 .actionsRow {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));

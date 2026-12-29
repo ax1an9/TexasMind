@@ -68,9 +68,12 @@ public class ClientMessageHandler {
         int smallBlind = request.getSmallBlind();
         int bigBlind = request.getBigBlind();
         int startingChips = request.getStartingChips();
+        int ante = request.getAnte();
+        RoomMode mode = RoomMode.fromString(request.getGameMode());
         if (maxPlayers < 2 || maxPlayers > MAX_ROOM_PLAYERS
                 || smallBlind <= 0 || bigBlind < smallBlind
-                || startingChips < bigBlind || startingChips > GameConfig.MAX_STARTING_CHIPS) {
+                || startingChips < bigBlind || startingChips > GameConfig.MAX_STARTING_CHIPS
+                || ante < 0 || ante > startingChips) {
             broadcastService.sendToUser(userId, "/queue/error",
                     new ErrorMessage("Invalid room configuration", "INVALID_ROOM_CONFIG"));
             return;
@@ -78,7 +81,7 @@ public class ClientMessageHandler {
 
         leaveExistingRoomIfAny(userId, null);
 
-        GameRoom room = roomManager.createRoom(roomName, maxPlayers, smallBlind, bigBlind, startingChips);
+        GameRoom room = roomManager.createRoom(roomName, maxPlayers, smallBlind, bigBlind, startingChips, mode, ante);
 
         room.join(new PlayerConnection(userId, userId, false));
         roomManager.registerUserRoom(userId, room.getRoomId());

@@ -14,13 +14,14 @@ public final class PlayerState {
     private final int roundContribution;
     private final int totalContribution;
     private final boolean actedThisRound;
+    private final boolean canReopenRaise;
 
     public PlayerState(String seatId, int chips) {
-        this(seatId, chips, Collections.<Card>emptyList(), false, false, 0, 0, false);
+        this(seatId, chips, Collections.<Card>emptyList(), false, false, 0, 0, false, true);
     }
 
     private PlayerState(String seatId, int chips, List<Card> holeCards, boolean folded, boolean allIn,
-            int roundContribution, int totalContribution, boolean actedThisRound) {
+            int roundContribution, int totalContribution, boolean actedThisRound, boolean canReopenRaise) {
         this.seatId = Objects.requireNonNull(seatId, "seatId");
         this.chips = chips;
         this.holeCards = Collections.unmodifiableList(new ArrayList<Card>(holeCards));
@@ -29,6 +30,7 @@ public final class PlayerState {
         this.roundContribution = roundContribution;
         this.totalContribution = totalContribution;
         this.actedThisRound = actedThisRound;
+        this.canReopenRaise = canReopenRaise;
     }
 
     public String getSeatId() {
@@ -63,37 +65,62 @@ public final class PlayerState {
         return actedThisRound;
     }
 
+    public boolean canReopenRaise() {
+        return canReopenRaise;
+    }
+
     public boolean canAct() {
         return !folded && !allIn && chips > 0;
     }
 
     public PlayerState withHoleCards(List<Card> cards) {
         return new PlayerState(seatId, chips, cards, folded, allIn, roundContribution, totalContribution,
-                actedThisRound);
+                actedThisRound, canReopenRaise);
     }
 
     public PlayerState withChips(int chips) {
         return new PlayerState(seatId, chips, holeCards, folded, allIn, roundContribution, totalContribution,
-                actedThisRound);
+                actedThisRound, canReopenRaise);
     }
 
     public PlayerState withActedThisRound(boolean actedThisRound) {
         return new PlayerState(seatId, chips, holeCards, folded, allIn, roundContribution, totalContribution,
-                actedThisRound);
+                actedThisRound, canReopenRaise);
+    }
+
+    public PlayerState withCanReopenRaise(boolean canReopenRaise) {
+        return new PlayerState(seatId, chips, holeCards, folded, allIn, roundContribution, totalContribution,
+                actedThisRound, canReopenRaise);
     }
 
     public PlayerState resetForNewHand(List<Card> cards) {
-        return new PlayerState(seatId, chips, cards, false, false, 0, 0, false);
+        return new PlayerState(seatId, chips, cards, false, false, 0, 0, false, true);
     }
 
     public PlayerState rebuild(int chips, List<Card> cards, boolean folded, boolean allIn, int roundContribution,
             int totalContribution, boolean actedThisRound) {
         return new PlayerState(seatId, chips, cards, folded, allIn, roundContribution, totalContribution,
-                actedThisRound);
+                actedThisRound, true);
+    }
+
+    public PlayerState rebuild(int chips, List<Card> cards, boolean folded, boolean allIn, int roundContribution,
+            int totalContribution, boolean actedThisRound, boolean canReopenRaise) {
+        return new PlayerState(seatId, chips, cards, folded, allIn, roundContribution, totalContribution,
+                actedThisRound, canReopenRaise);
     }
 
     public PlayerState fold() {
-        return new PlayerState(seatId, chips, holeCards, true, allIn, roundContribution, totalContribution, true);
+        return new PlayerState(seatId, chips, holeCards, true, allIn, roundContribution, totalContribution, true,
+                canReopenRaise);
+    }
+
+    public PlayerState postAnte(int anteAmount) {
+        int contribution = Math.min(Math.max(0, anteAmount), chips);
+        int remainingChips = chips - contribution;
+        int newTotalContribution = totalContribution + contribution;
+        boolean newAllIn = allIn || remainingChips == 0;
+        return new PlayerState(seatId, remainingChips, holeCards, folded, newAllIn, roundContribution,
+                newTotalContribution, actedThisRound, canReopenRaise);
     }
 
     public PlayerState commit(int amount, int roundContributionTarget) {
@@ -103,6 +130,6 @@ public final class PlayerState {
         int newTotalContribution = totalContribution + contribution;
         boolean newAllIn = allIn || remainingChips == 0;
         return new PlayerState(seatId, remainingChips, holeCards, folded, newAllIn, newRoundContribution,
-                newTotalContribution, true);
+                newTotalContribution, true, canReopenRaise);
     }
 }

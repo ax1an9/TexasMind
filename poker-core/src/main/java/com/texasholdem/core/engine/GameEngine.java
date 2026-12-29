@@ -78,6 +78,12 @@ public final class GameEngine {
             firstToAct = (bigBlindIndex + 1) % players.size();
         }
 
+        if (config.getAnte() > 0) {
+            for (int i = 0; i < players.size(); i++) {
+                players.set(i, players.get(i).postAnte(config.getAnte()));
+            }
+        }
+
         players.set(smallBlindIndex, postBlind(players.get(smallBlindIndex), config.getSmallBlind()));
         players.set(bigBlindIndex, postBlind(players.get(bigBlindIndex), config.getBigBlind()));
 
@@ -99,7 +105,7 @@ public final class GameEngine {
 
         GameState initial = new GameState(GamePhase.PRE_FLOP, Collections.<Card>emptyList(), players, pot,
                 Collections.<Action>emptyList(), normalizedDealer, firstToAct, currentBet, handNumber, 1,
-                shuffled, deckIndex, bigBlind, bigBlind);
+                shuffled, deckIndex, bigBlind, bigBlind, currentBet);
 
         if (firstToAct < 0 || (countPlayersWhoCanAct(players) <= 1 && allActiveMatched(players, currentBet))) {
             return advanceStreet(initial, players, Collections.<Action>emptyList());
@@ -131,8 +137,10 @@ public final class GameEngine {
 
         int currentBet = state.getCurrentBet();
         int minRaiseIncrement = state.getMinRaiseIncrement();
+        int lastFullRaiseBet = state.getLastFullRaiseBet();
         int bigBlind = state.getBigBlind();
-        boolean raised = false;
+        boolean fullRaise = false;
+        boolean incompleteAllInRaise = false;
         PlayerState updatedActor;
 
         switch (action) {
@@ -157,12 +165,23 @@ public final class GameEngine {
                     throw new IllegalArgumentException("Bet must be at least big blind (" + minBet + ") unless all-in");
                 }
                 updatedActor = commitToTarget(actor, bet.getAmount());
-                raised = updatedActor.getRoundContribution() > currentBet;
-                if (raised) {
-                    minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
+                int newContribution = updatedActor.getRoundContribution();
+                if (newContribution > currentBet) {
+                    int cumulativeDelta = newContribution - lastFullRaiseBet;
+                    if (cumulativeDelta >= minRaiseIncrement) {
+                        fullRaise = true;
+                        minRaiseIncrement = Math.max(minRaiseIncrement, cumulativeDelta);
+                        lastFullRaiseBet = newContribution;
+                    } else {
+                        incompleteAllInRaise = true;
+                    }
+                    currentBet = newContribution;
                 }
             }
             case RaiseAction raise -> {
+                if (!actor.canReopenRaise()) {
+                    throw new IllegalArgumentException("Action is capped due to incomplete all-in raise");
+                }
                 if (raise.getAmount() <= currentBet) {
                     throw new IllegalArgumentException("Bet or raise must exceed the current bet");
                 }
@@ -173,24 +192,45 @@ public final class GameEngine {
                             "Raise must be at least " + minRaiseTarget + " unless all-in");
                 }
                 updatedActor = commitToTarget(actor, raise.getAmount());
-                raised = updatedActor.getRoundContribution() > currentBet;
-                if (raised) {
-                    minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
+                int newContribution = updatedActor.getRoundContribution();
+                if (newContribution > currentBet) {
+                    int cumulativeDelta = newContribution - lastFullRaiseBet;
+                    if (cumulativeDelta >= minRaiseIncrement) {
+                        fullRaise = true;
+                        minRaiseIncrement = Math.max(minRaiseIncrement, cumulativeDelta);
+                        lastFullRaiseBet = newContribution;
+                    } else {
+                        incompleteAllInRaise = true;
+                    }
+                    currentBet = newContribution;
                 }
             }
             case AllInAction ignored -> {
-                updatedActor = commitToTarget(actor, actor.getRoundContribution() + actor.getChips());
-                raised = updatedActor.getRoundContribution() > currentBet;
-                if (raised) {
-                    minRaiseIncrement = Math.max(minRaiseIncrement, updatedActor.getRoundContribution() - currentBet);
+                int allInTarget = actor.getRoundContribution() + actor.getChips();
+                if (!actor.canReopenRaise() && allInTarget > currentBet) {
+                    throw new IllegalArgumentException("Action is capped due to incomplete all-in raise");
+                }
+                updatedActor = commitToTarget(actor, allInTarget);
+                int newContribution = updatedActor.getRoundContribution();
+                if (newContribution > currentBet) {
+                    int cumulativeDelta = newContribution - lastFullRaiseBet;
+                    if (cumulativeDelta >= minRaiseIncrement) {
+                        fullRaise = true;
+                        minRaiseIncrement = Math.max(minRaiseIncrement, cumulativeDelta);
+                        lastFullRaiseBet = newContribution;
+                    } else {
+                        incompleteAllInRaise = true;
+                    }
+                    currentBet = newContribution;
                 }
             }
         }
 
         players.set(currentIndex, updatedActor);
-        if (raised) {
-            players = resetActedFlags(players, currentIndex);
-            currentBet = Math.max(currentBet, updatedActor.getRoundContribution());
+        if (fullRaise) {
+            players = resetForFullRaise(players, currentIndex);
+        } else if (incompleteAllInRaise) {
+            players = updateForIncompleteAllInRaise(players, currentIndex);
         }
 
         if (countPlayersStillIn(players) <= 1) {
@@ -209,7 +249,7 @@ public final class GameEngine {
         PotInfo pot = PotInfo.fromPlayers(players);
         return new GameState(state.getPhase(), state.getBoard(), players, pot, history, state.getDealerPosition(),
                 nextPlayer, currentBet, state.getHandNumber(), state.getRoundNumber(), state.getDeck(),
-                state.getDeckIndex(), bigBlind, minRaiseIncrement);
+                state.getDeckIndex(), bigBlind, minRaiseIncrement, lastFullRaiseBet);
     }
 
     private GameState settleByFold(GameState state, List<PlayerState> players, List<Action> history) {
@@ -302,6 +342,20 @@ public final class GameEngine {
                 }
             }
 
+            final int dealerPos = state.getDealerPosition();
+            final int seatCount = players.size();
+            Map<String, Integer> seatIndices = new HashMap<String, Integer>();
+            for (int i = 0; i < seatCount; i++) {
+                seatIndices.put(players.get(i).getSeatId(), i);
+            }
+            winners.sort((w1, w2) -> {
+                int idx1 = seatIndices.get(w1.getSeatId());
+                int idx2 = seatIndices.get(w2.getSeatId());
+                int dist1 = Math.floorMod(idx1 - dealerPos - 1, seatCount);
+                int dist2 = Math.floorMod(idx2 - dealerPos - 1, seatCount);
+                return Integer.compare(dist1, dist2);
+            });
+
             int amount = slice.getAmount();
             int share = amount / winners.size();
             int remainder = amount % winners.size();
@@ -349,19 +403,38 @@ public final class GameEngine {
         return reset;
     }
 
-    private List<PlayerState> resetActedFlags(List<PlayerState> players, int actorIndex) {
+    private List<PlayerState> resetForFullRaise(List<PlayerState> players, int actorIndex) {
         List<PlayerState> reset = new ArrayList<PlayerState>();
         for (int i = 0; i < players.size(); i++) {
             PlayerState player = players.get(i);
             if (i == actorIndex) {
                 reset.add(player.withActedThisRound(true));
             } else if (!player.isFolded() && !player.isAllIn()) {
-                reset.add(player.withActedThisRound(false));
+                reset.add(player.withActedThisRound(false).withCanReopenRaise(true));
             } else {
                 reset.add(player);
             }
         }
         return reset;
+    }
+
+    private List<PlayerState> updateForIncompleteAllInRaise(List<PlayerState> players, int actorIndex) {
+        List<PlayerState> updated = new ArrayList<PlayerState>();
+        for (int i = 0; i < players.size(); i++) {
+            PlayerState player = players.get(i);
+            if (i == actorIndex) {
+                updated.add(player);
+            } else if (!player.isFolded() && !player.isAllIn()) {
+                if (player.isActedThisRound()) {
+                    updated.add(player.withActedThisRound(false).withCanReopenRaise(false));
+                } else {
+                    updated.add(player);
+                }
+            } else {
+                updated.add(player);
+            }
+        }
+        return updated;
     }
 
     private boolean isBettingRoundComplete(List<PlayerState> players, int currentBet) {

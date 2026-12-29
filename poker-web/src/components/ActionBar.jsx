@@ -21,12 +21,17 @@ export default function ActionBar({ gameState, actionRequired, userId, onAction,
   const selfContrib = self?.roundContribution ?? 0;
   const toCall = Math.max(0, currentBet - selfContrib);
   const canCheck = toCall === 0;
+  const isRaiseCapped = self?.canReopenRaise === false;
   const maxTarget = actionRequired?.maxAmount > 0 ? actionRequired.maxAmount : (selfContrib + selfChips);
   const fallbackMinRaise = currentBet > 0 ? currentBet * 2 : (gameState.bigBlind || 10);
   const serverMinRaise = actionRequired?.minAmount > 0 ? actionRequired.minAmount : fallbackMinRaise;
-  const canRaise = actionRequired?.validActions
+  const rawCanRaise = actionRequired?.validActions
     ? (actionRequired.validActions.includes('BET') || actionRequired.validActions.includes('RAISE'))
     : (selfChips > toCall && maxTarget > currentBet);
+  const canRaise = !isRaiseCapped && rawCanRaise;
+  const canAllIn = actionRequired?.validActions
+    ? actionRequired.validActions.includes('ALL_IN') && (!isRaiseCapped || maxTarget <= currentBet)
+    : (selfChips > 0 && (!isRaiseCapped || maxTarget <= currentBet));
   const minRaise = canRaise ? Math.min(serverMinRaise, maxTarget) : maxTarget;
 
   const turnKey = `${gameState.gameId || ''}:${gameState.phase || ''}:${currentBet}:${minRaise}`;
@@ -56,6 +61,9 @@ export default function ActionBar({ gameState, actionRequired, userId, onAction,
 
   return (
     <div className={styles.bar}>
+      {isRaiseCapped && (
+        <div className={styles.cappedHint} role="status">{t('game:actionCappedHint')}</div>
+      )}
       <div className={styles.actionsRow}>
         <button className={`${styles.btn} ${styles.fold}`} onClick={() => onAction('FOLD', 0)}>
           {t('common:fold')}
@@ -74,9 +82,11 @@ export default function ActionBar({ gameState, actionRequired, userId, onAction,
             {currentBet === 0 ? t('common:bet') : t('common:raise')} ${clampedRaise}
           </button>
         )}
-        <button className={`${styles.btn} ${styles.allin}`} onClick={() => onAction('ALL_IN', 0)}>
-          {t('common:allIn')}
-        </button>
+        {canAllIn && (
+          <button className={`${styles.btn} ${styles.allin}`} onClick={() => onAction('ALL_IN', 0)}>
+            {t('common:allIn')}
+          </button>
+        )}
       </div>
 
       {canRaise && (

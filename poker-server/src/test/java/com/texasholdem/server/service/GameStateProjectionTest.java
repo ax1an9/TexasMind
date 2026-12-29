@@ -53,4 +53,20 @@ class GameStateProjectionTest {
         assertNotNull(p1View.getHoleCards());
         assertEquals(2, p1View.getHoleCards().size());
     }
+
+    @Test
+    void projectsCanReopenRaiseFlagToPlayerView() {
+        PlayerState capped = new PlayerState("p1", 180).withCanReopenRaise(false);
+        PlayerState uncapped = new PlayerState("p2", 180).withCanReopenRaise(true);
+
+        GameState state = new GameState(GamePhase.PRE_FLOP, Collections.emptyList(),
+                Arrays.asList(capped, uncapped), PotInfo.empty(), Collections.emptyList(),
+                0, 0, 30, 1, 1, Collections.emptyList(), 0, 20, 20, 20);
+
+        GameStateMessage view = GameStateProjection.toPlayerView("room_1", state, "p1", Collections.emptyMap());
+        PlayerView p1View = view.getPlayers().stream().filter(p -> p.getSeatId().equals("p1")).findFirst().orElseThrow(AssertionError::new);
+        PlayerView p2View = view.getPlayers().stream().filter(p -> p.getSeatId().equals("p2")).findFirst().orElseThrow(AssertionError::new);
+        assertFalse(p1View.isCanReopenRaise());
+        assertTrue(p2View.isCanReopenRaise());
+    }
 }

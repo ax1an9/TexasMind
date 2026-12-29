@@ -144,8 +144,9 @@ public class GrpcAgentBridge implements BuiltinAgent {
         int minBet = Math.max(1, state.getBigBlind());
         switch (action.getType()) {
             case FOLD:
-            case ALL_IN:
                 return self.getChips() > 0;
+            case ALL_IN:
+                return self.getChips() > 0 && (self.canReopenRaise() || maxTarget <= state.getCurrentBet());
             case CHECK:
                 return toCall == 0;
             case CALL:
@@ -155,7 +156,7 @@ public class GrpcAgentBridge implements BuiltinAgent {
                         && action.getAmount() > 0
                         && (action.getAmount() >= minBet || action.getAmount() >= self.getChips());
             case RAISE:
-                if (state.getCurrentBet() <= 0 || self.getChips() <= toCall) {
+                if (!self.canReopenRaise() || state.getCurrentBet() <= 0 || self.getChips() <= toCall) {
                     return false;
                 }
                 int minRaiseTo = state.getCurrentBet() + Math.max(1, state.getMinRaiseIncrement());

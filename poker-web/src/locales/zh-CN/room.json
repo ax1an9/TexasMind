@@ -5,5 +5,8 @@
   "maxPlayers": "最大玩家",
   "smallBlind": "小盲",
   "bigBlind": "大盲",
-  "startingChips": "初始筹码"
+  "startingChips": "初始筹码",
+  "gameMode": "游戏模式",
+  "modeTournament": "锦标赛（淘汰制）",
+  "modeClassic": "经典模式（单局制）"
 }

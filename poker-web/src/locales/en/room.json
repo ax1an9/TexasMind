@@ -5,5 +5,8 @@
   "maxPlayers": "Max Players",
   "smallBlind": "Small Blind",
   "bigBlind": "Big Blind",
-  "startingChips": "Starting Chips"
+  "startingChips": "Starting Chips",
+  "gameMode": "Game Mode",
+  "modeTournament": "Tournament (Elimination)",
+  "modeClassic": "Classic (Single Session)"
 }

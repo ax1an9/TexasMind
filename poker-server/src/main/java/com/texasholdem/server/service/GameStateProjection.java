@@ -58,6 +58,7 @@ public class GameStateProjection {
             pv.setAllIn(p.isAllIn());
             pv.setRoundContribution(p.getRoundContribution());
             pv.setTotalContribution(p.getTotalContribution());
+            pv.setCanReopenRaise(p.canReopenRaise());
 
             boolean revealHoleCards = p.getSeatId().equals(viewerId) || (isShowdownReveal && !p.isFolded());
             if (revealHoleCards) {

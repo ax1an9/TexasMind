@@ -24,5 +24,12 @@
   "waitingHostAction": "等待房主開始下一局",
   "hostStartHint": "點擊\"開始下一局\"",
   "startNext": "開始下一局",
-  "waitingPlayers": "等待其他玩家..."
+  "waitingPlayers": "等待其他玩家...",
+  "modeTournament": "錦標賽",
+  "modeClassic": "經典模式",
+  "eliminated": "已淘汰",
+  "spectatorBanner": "你已被淘汰，正在觀戰（底牌已隱藏）。",
+  "actionCappedHint": "前位全下不足最小加注，本輪僅可跟注或棄牌。",
+  "rankHeader": "名次",
+  "departedBadge": "已離桌"
 }

@@ -7,6 +7,7 @@ public class RoomCreatedMessage extends ServerMessage {
     private java.util.List<RoomStateMessage.PlayerSlot> players;
     private boolean canStart;
     private int maxPlayers;
+    private String gameMode;
 
     public RoomCreatedMessage() {
         super("ROOM_CREATED");
@@ -30,4 +31,6 @@ public class RoomCreatedMessage extends ServerMessage {
     public void setCanStart(boolean canStart) { this.canStart = canStart; }
     public int getMaxPlayers() { return maxPlayers; }
     public void setMaxPlayers(int maxPlayers) { this.maxPlayers = maxPlayers; }
+    public String getGameMode() { return gameMode; }
+    public void setGameMode(String gameMode) { this.gameMode = gameMode; }
 }

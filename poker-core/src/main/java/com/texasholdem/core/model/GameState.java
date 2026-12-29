@@ -19,18 +19,27 @@ public final class GameState {
     private final int deckIndex;
     private final int bigBlind;
     private final int minRaiseIncrement;
+    private final int lastFullRaiseBet;
 
     public GameState(GamePhase phase, List<Card> board, List<PlayerState> players, PotInfo pot,
             List<Action> actionHistory, int dealerPosition, int currentPlayerPosition, int currentBet,
             int handNumber, int roundNumber, List<Card> deck, int deckIndex) {
         this(phase, board, players, pot, actionHistory, dealerPosition, currentPlayerPosition, currentBet,
-                handNumber, roundNumber, deck, deckIndex, 0, Math.max(1, currentBet));
+                handNumber, roundNumber, deck, deckIndex, 0, Math.max(1, currentBet), currentBet);
     }
 
     public GameState(GamePhase phase, List<Card> board, List<PlayerState> players, PotInfo pot,
             List<Action> actionHistory, int dealerPosition, int currentPlayerPosition, int currentBet,
             int handNumber, int roundNumber, List<Card> deck, int deckIndex,
             int bigBlind, int minRaiseIncrement) {
+        this(phase, board, players, pot, actionHistory, dealerPosition, currentPlayerPosition, currentBet,
+                handNumber, roundNumber, deck, deckIndex, bigBlind, minRaiseIncrement, currentBet);
+    }
+
+    public GameState(GamePhase phase, List<Card> board, List<PlayerState> players, PotInfo pot,
+            List<Action> actionHistory, int dealerPosition, int currentPlayerPosition, int currentBet,
+            int handNumber, int roundNumber, List<Card> deck, int deckIndex,
+            int bigBlind, int minRaiseIncrement, int lastFullRaiseBet) {
         this.phase = phase;
         this.board = Collections.unmodifiableList(new ArrayList<Card>(board));
         this.players = Collections.unmodifiableList(new ArrayList<PlayerState>(players));
@@ -45,6 +54,7 @@ public final class GameState {
         this.deckIndex = deckIndex;
         this.bigBlind = bigBlind;
         this.minRaiseIncrement = Math.max(1, minRaiseIncrement);
+        this.lastFullRaiseBet = Math.max(0, lastFullRaiseBet);
     }
 
     public GamePhase getPhase() {
@@ -101,6 +111,10 @@ public final class GameState {
 
     public int getMinRaiseIncrement() {
         return minRaiseIncrement;
+    }
+
+    public int getLastFullRaiseBet() {
+        return lastFullRaiseBet;
     }
 
     public PlayerState getCurrentPlayer() {
