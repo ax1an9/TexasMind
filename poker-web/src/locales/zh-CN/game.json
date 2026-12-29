@@ -31,5 +31,8 @@
   "spectatorBanner": "你已被淘汰，正在观战（底牌已隐藏）。",
   "actionCappedHint": "前位全下不足最小加注，本轮仅可跟注或弃牌。",
   "rankHeader": "名次",
-  "departedBadge": "已离桌"
+  "departedBadge": "已离桌",
+  "reconnectingBadge": "断线重连中...",
+  "spectatingUntilNextHand": "已重连，当前正在观战本手牌，下一手将自动入局。",
+  "turnTimeRemaining": "{{sec}}秒"
 }

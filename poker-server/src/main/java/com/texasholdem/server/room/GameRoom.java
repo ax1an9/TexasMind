@@ -9,6 +9,7 @@ import com.texasholdem.ai.algo.GameStateSanitizer;
 import com.texasholdem.common.protocol.*;
 import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.*;
+import com.texasholdem.server.config.RoomTimeoutConfig;
 import com.texasholdem.server.metrics.PokerMetrics;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
@@ -25,8 +26,24 @@ import java.util.function.Consumer;
 
 public class GameRoom {
     private static final Logger log = LoggerFactory.getLogger(GameRoom.class);
-    private static final long HUMAN_TURN_TIMEOUT_MS = 30000L;
     private static final long AI_THINK_DELAY_MS = 500L;
+
+    /**
+     * Per-seat disconnect & turn-timeout state, mutated exclusively on the room actor thread.
+     */
+    private static final class SeatRuntimeState {
+        boolean connected = true;
+        boolean shortenedTurnTimeout = false;
+        boolean disconnectedGraceTurnPending = false;
+        ScheduledFuture<?> disconnectGraceTask;
+
+        void cancelGraceTask() {
+            if (disconnectGraceTask != null) {
+                disconnectGraceTask.cancel(false);
+                disconnectGraceTask = null;
+            }
+        }
+    }
 
     private final String roomId;
     private final String name;
@@ -35,6 +52,7 @@ public class GameRoom {
     private final RoomChipLedger chipLedger = new RoomChipLedger();
     private final VirtualThreadRoomActor actor;
     private final Map<String, PlayerConnection> connections = new LinkedHashMap<>();
+    private final Map<String, SeatRuntimeState> seatStates = new LinkedHashMap<>();
     private final Set<String> readyPlayers = new LinkedHashSet<>();
     private final GameEngine engine = new GameEngine();
     private final HintAdvisor hintAdvisor = new HintAdvisor();
@@ -46,9 +64,13 @@ public class GameRoom {
     private final ExecutorService ioExecutor;
     private final ScheduledExecutorService turnScheduler;
     private final Consumer<String> onRoomClosed;
+    private final Consumer<String> onPlayerExpired;
     private final PokerMetrics metrics;
+    private final RoomTimeoutConfig timeoutConfig;
 
     private GameState currentGameState;
+    private GameResultMessage lastGameResult;
+    private SessionSummaryMessage lastSessionSummary;
     private volatile RoomStatus status = RoomStatus.WAITING;
     private volatile int playerCountSnapshot = 0;
     private String lastDealerSeatId;
@@ -61,6 +83,9 @@ public class GameRoom {
     private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
     private long turnSequence = 0;
+    private long currentTurnDeadlineEpochMs = 0L;
+    private int currentTurnHandNumber = -1;
+    private String currentTurnSeatId = null;
     private ScheduledFuture<?> pendingTurnTask;
     private CompletableFuture<Void> lastIoTask = CompletableFuture.completedFuture(null);
 
@@ -96,7 +121,8 @@ public class GameRoom {
                     PokerMetrics metrics) {
         this(roomId, name, gameConfig, RoomModePolicyFactory.create(RoomMode.TOURNAMENT),
                 broadcastService, replayRecorder, statsService,
-                agentRegistry, aiExecutor, ioExecutor, turnScheduler, onRoomClosed, metrics);
+                agentRegistry, aiExecutor, ioExecutor, turnScheduler, onRoomClosed,
+                metrics, RoomTimeoutConfig.defaults(), null);
     }
 
     public GameRoom(String roomId, String name, GameConfig gameConfig,
@@ -108,6 +134,39 @@ public class GameRoom {
                     ScheduledExecutorService turnScheduler,
                     Consumer<String> onRoomClosed,
                     PokerMetrics metrics) {
+        this(roomId, name, gameConfig, modePolicy,
+                broadcastService, replayRecorder, statsService,
+                agentRegistry, aiExecutor, ioExecutor, turnScheduler, onRoomClosed,
+                metrics, RoomTimeoutConfig.defaults(), null);
+    }
+
+    public GameRoom(String roomId, String name, GameConfig gameConfig,
+                    BroadcastService broadcastService, ReplayRecorder replayRecorder,
+                    PlayerStatsService statsService,
+                    AgentRegistry agentRegistry,
+                    ExecutorService aiExecutor, ExecutorService ioExecutor,
+                    ScheduledExecutorService turnScheduler,
+                    Consumer<String> onRoomClosed,
+                    PokerMetrics metrics,
+                    RoomTimeoutConfig timeoutConfig,
+                    Consumer<String> onPlayerExpired) {
+        this(roomId, name, gameConfig, RoomModePolicyFactory.create(RoomMode.TOURNAMENT),
+                broadcastService, replayRecorder, statsService,
+                agentRegistry, aiExecutor, ioExecutor, turnScheduler, onRoomClosed,
+                metrics, timeoutConfig, onPlayerExpired);
+    }
+
+    public GameRoom(String roomId, String name, GameConfig gameConfig,
+                    RoomModePolicy modePolicy,
+                    BroadcastService broadcastService, ReplayRecorder replayRecorder,
+                    PlayerStatsService statsService,
+                    AgentRegistry agentRegistry,
+                    ExecutorService aiExecutor, ExecutorService ioExecutor,
+                    ScheduledExecutorService turnScheduler,
+                    Consumer<String> onRoomClosed,
+                    PokerMetrics metrics,
+                    RoomTimeoutConfig timeoutConfig,
+                    Consumer<String> onPlayerExpired) {
         this.roomId = roomId;
         this.name = name;
         this.gameConfig = gameConfig;
@@ -121,7 +180,9 @@ public class GameRoom {
         this.ioExecutor = ioExecutor;
         this.turnScheduler = turnScheduler;
         this.onRoomClosed = onRoomClosed;
+        this.onPlayerExpired = onPlayerExpired;
         this.metrics = metrics != null ? metrics : PokerMetrics.noop();
+        this.timeoutConfig = timeoutConfig != null ? timeoutConfig : RoomTimeoutConfig.defaults();
     }
 
     private static AgentRegistry buildLegacyRegistry(BuiltinAgent simpleAgent, BuiltinAgent grpcAgent) {
@@ -142,6 +203,7 @@ public class GameRoom {
             if (connections.containsKey(connection.getUserId())) return false;
 
             connections.put(connection.getUserId(), connection);
+            seatStates.put(connection.getUserId(), new SeatRuntimeState());
             chipLedger.registerSeat(connection.getUserId(), gameConfig.getStartingChips());
             playerCountSnapshot = connections.size();
 
@@ -159,57 +221,236 @@ public class GameRoom {
         }, false);
     }
 
+    /**
+     * Marks a human player as temporarily disconnected and starts their grace period timer.
+     * Hands over host immediately if another connected human is seated; otherwise keeps room alive.
+     */
+    public boolean markDisconnected(String userId) {
+        return actor.ask(() -> {
+            if (status == RoomStatus.CLOSED) return false;
+            PlayerConnection conn = connections.get(userId);
+            if (conn == null || conn.isAiAgent()) return false;
+
+            SeatRuntimeState seatState = seatStates.computeIfAbsent(userId, k -> new SeatRuntimeState());
+            if (!seatState.connected) {
+                return false;
+            }
+
+            seatState.connected = false;
+            metrics.recordPlayerDisconnected();
+
+            boolean isCurrentActor = status == RoomStatus.PLAYING
+                    && currentGameState != null
+                    && currentGameState.getCurrentPlayer() != null
+                    && userId.equals(currentGameState.getCurrentPlayer().getSeatId());
+
+            if (isCurrentActor) {
+                // Keep existing currentTurnDeadlineEpochMs unchanged (Turn Budget Invariant),
+                // and mark subsequent turns shortened to disconnectedTurnTimeoutMs.
+                seatState.shortenedTurnTimeout = true;
+                seatState.disconnectedGraceTurnPending = false;
+            } else if (!seatState.shortenedTurnTimeout) {
+                // First turn after disconnect keeps full humanTurnTimeoutMs (30s)
+                seatState.disconnectedGraceTurnPending = true;
+            }
+
+            // Immediate host handover if another connected human is in the room
+            if (userId.equals(hostId)) {
+                String nextHost = findNextConnectedHuman(userId);
+                if (nextHost != null) {
+                    hostId = nextHost;
+                    readyPlayers.add(nextHost);
+                    log.info("Host {} disconnected in room {}; handed over host to {}", userId, roomId, nextHost);
+                }
+            }
+
+            seatState.cancelGraceTask();
+            seatState.disconnectGraceTask = turnScheduler.schedule(
+                    () -> onDisconnectGraceExpired(userId),
+                    timeoutConfig.disconnectGraceMs(),
+                    TimeUnit.MILLISECONDS);
+
+            broadcastRoomState();
+            if (currentGameState != null
+                    && (status == RoomStatus.PLAYING || currentGameState.getPhase() == GamePhase.SETTLED)) {
+                broadcastGameState();
+            }
+            return true;
+        }, false);
+    }
+
+    /**
+     * Reconnects a seated human player (or refreshes their snapshot on page reload / resume).
+     * Cancels any grace timer, restores connected state, and unicasts full room/game snapshot
+     * plus ActionRequiredMessage with true remaining turn time (never extended).
+     */
+    public boolean reconnectPlayer(String userId) {
+        Boolean resumed = actor.ask(() -> {
+            if (status == RoomStatus.CLOSED || !connections.containsKey(userId)) {
+                return false;
+            }
+
+            SeatRuntimeState seatState = seatStates.computeIfAbsent(userId, k -> new SeatRuntimeState());
+            boolean wasDisconnected = !seatState.connected;
+            seatState.cancelGraceTask();
+            seatState.connected = true;
+            seatState.shortenedTurnTimeout = false;
+            seatState.disconnectedGraceTurnPending = false;
+
+            if (wasDisconnected) {
+                metrics.recordPlayerReconnected();
+            }
+
+            // Broadcast updated connection state to room
+            broadcastRoomState();
+
+            // Unicast resume confirmation & snapshots to reconnecting player
+            broadcastService.sendToUser(userId, "/queue/room-resume",
+                    new RoomResumeMessage(true, roomId, name, null));
+            broadcastService.sendToUser(userId, "/queue/room-state", buildRoomStateMessage());
+
+            if (currentGameState != null) {
+                Map<String, String> agentTypeMap = buildAgentTypeMap();
+                Set<String> disconnectedSeats = collectDisconnectedSeats();
+                GameStateMessage stateMsg = GameStateProjection.toPlayerView(
+                        roomId, currentGameState, userId, agentTypeMap, disconnectedSeats);
+                broadcastService.sendToUser(userId, "/queue/game-state", stateMsg);
+
+                if (wasDisconnected) {
+                    broadcastGameStateExcept(userId, agentTypeMap, disconnectedSeats);
+                }
+
+                if (currentGameState.getPhase() == GamePhase.SETTLED && lastGameResult != null) {
+                    broadcastService.sendToUser(userId, "/queue/game-result", lastGameResult);
+                }
+
+                if (status == RoomStatus.PLAYING) {
+                    PlayerState current = currentGameState.getCurrentPlayer();
+                    if (current != null && current.getSeatId().equals(userId)
+                            && currentTurnHandNumber == handNumber
+                            && userId.equals(currentTurnSeatId)
+                            && currentTurnDeadlineEpochMs > 0L) {
+                        // Strict Turn Budget Invariant: never extend deadline on reconnect
+                        long remainingMs = Math.max(0L, currentTurnDeadlineEpochMs - System.currentTimeMillis());
+                        ActionRequiredMessage actionMsg = buildActionRequiredMessage(
+                                currentGameState, current, (int) Math.min(Integer.MAX_VALUE, remainingMs));
+                        broadcastService.sendToUser(userId, "/queue/action-required", actionMsg);
+                    }
+                }
+            }
+
+            if (status == RoomStatus.GAME_OVER && lastSessionSummary != null) {
+                broadcastService.sendToUser(userId, "/queue/session-summary", lastSessionSummary);
+            }
+
+            return true;
+        }, null);
+
+        if (!Boolean.TRUE.equals(resumed)) {
+            broadcastService.sendToUser(userId, "/queue/room-resume",
+                    new RoomResumeMessage(false, roomId, name, "GRACE_EXPIRED_OR_CLOSED"));
+            return false;
+        }
+        return true;
+    }
+
+    private void onDisconnectGraceExpired(String userId) {
+        RemovalOutcome outcome = actor.ask(() -> {
+            if (status == RoomStatus.CLOSED || !connections.containsKey(userId)) {
+                return new RemovalOutcome(false, false, null, null);
+            }
+            SeatRuntimeState seatState = seatStates.get(userId);
+            if (seatState == null || seatState.connected) {
+                // Reconnected in time — idempotent no-op
+                return new RemovalOutcome(false, false, null, null);
+            }
+            log.info("Disconnect grace expired for user {} in room {}; removing player", userId, roomId);
+            metrics.recordPlayerDisconnectExpired();
+            return removePlayerInActor(userId, true);
+        }, new RemovalOutcome(false, false, null, null));
+
+        finalizeRemovalOutsideActor(userId, outcome, true);
+    }
+
     private record RemovalOutcome(boolean removed, boolean closed, String closedSessionId,
                                   CompletableFuture<Void> priorIoTask) {}
 
     public boolean removePlayer(String userId) {
-        RemovalOutcome outcome = actor.ask(() -> {
-            if (!connections.containsKey(userId)) {
-                return new RemovalOutcome(false, false, null, null);
-            }
+        RemovalOutcome outcome = actor.ask(() -> removePlayerInActor(userId, false),
+                new RemovalOutcome(false, false, null, null));
+        finalizeRemovalOutsideActor(userId, outcome, false);
+        return outcome.removed();
+    }
 
-            // If a player leaves mid-hand while it is their turn, fold them first so the hand does not stall
-            if (status == RoomStatus.PLAYING && currentGameState != null) {
-                PlayerState current = currentGameState.getCurrentPlayer();
-                if (current != null && current.getSeatId().equals(userId)) {
-                    applyActionInternal(userId, new FoldAction(userId));
-                }
-            }
+    private RemovalOutcome removePlayerInActor(String userId, boolean useSafeFallback) {
+        if (!connections.containsKey(userId)) {
+            return new RemovalOutcome(false, false, null, null);
+        }
 
-            connections.remove(userId);
-            readyPlayers.remove(userId);
-            if (handNumber > 0) {
-                chipLedger.recordDeparture(userId);
-            } else {
-                chipLedger.removePreSessionSeat(userId);
-            }
+        SeatRuntimeState removedState = seatStates.remove(userId);
+        if (removedState != null) {
+            removedState.cancelGraceTask();
+        }
 
-            if (userId.equals(hostId)) {
-                hostId = connections.entrySet().stream()
+        // If a player leaves mid-hand while it is their turn, act for them first so the hand does not stall
+        if (status == RoomStatus.PLAYING && currentGameState != null) {
+            PlayerState current = currentGameState.getCurrentPlayer();
+            if (current != null && current.getSeatId().equals(userId)) {
+                Action fallback = useSafeFallback
+                        ? safeFallbackAction(currentGameState, current)
+                        : new FoldAction(userId);
+                applyActionInternal(userId, fallback, null, true);
+            }
+        }
+
+        connections.remove(userId);
+        readyPlayers.remove(userId);
+        if (handNumber > 0) {
+            chipLedger.recordDeparture(userId);
+        } else {
+            chipLedger.removePreSessionSeat(userId);
+        }
+
+        if (userId.equals(hostId)) {
+            String nextHost = findNextConnectedHuman(userId);
+            if (nextHost == null) {
+                nextHost = connections.entrySet().stream()
                         .filter(e -> !e.getValue().isAiAgent())
                         .map(Map.Entry::getKey)
                         .findFirst()
                         .orElse(null);
             }
-
-            boolean closed = false;
-            String closedSessionId = null;
-            CompletableFuture<Void> priorIoTask = null;
-            long humanCount = connections.values().stream().filter(c -> !c.isAiAgent()).count();
-            if (humanCount == 0) {
-                cancelPendingTurnTask();
-                connections.clear();
-                status = RoomStatus.CLOSED;
-                closed = true;
-                closedSessionId = sessionId;
-                priorIoTask = lastIoTask;
+            hostId = nextHost;
+            if (hostId != null) {
+                readyPlayers.add(hostId);
             }
-            playerCountSnapshot = connections.size();
+        }
 
-            broadcastRoomState();
-            return new RemovalOutcome(true, closed, closedSessionId, priorIoTask);
-        }, new RemovalOutcome(false, false, null, null));
+        boolean closed = false;
+        String closedSessionId = null;
+        CompletableFuture<Void> priorIoTask = null;
+        long humanCount = connections.values().stream().filter(c -> !c.isAiAgent()).count();
+        if (humanCount == 0) {
+            cancelPendingTurnTask();
+            clearTurnDeadline();
+            cancelAllGraceTasks();
+            connections.clear();
+            seatStates.clear();
+            status = RoomStatus.CLOSED;
+            closed = true;
+            closedSessionId = sessionId;
+            priorIoTask = lastIoTask;
+        }
+        playerCountSnapshot = connections.size();
 
+        broadcastRoomState();
+        return new RemovalOutcome(true, closed, closedSessionId, priorIoTask);
+    }
+
+    private void finalizeRemovalOutsideActor(String userId, RemovalOutcome outcome, boolean expired) {
+        if (!outcome.removed()) {
+            return;
+        }
         if (outcome.closed()) {
             actor.stop();
             if (replayRecorder != null && outcome.closedSessionId() != null) {
@@ -220,7 +461,9 @@ public class GameRoom {
                 onRoomClosed.accept(roomId);
             }
         }
-        return outcome.removed();
+        if (expired && onPlayerExpired != null) {
+            onPlayerExpired.accept(userId);
+        }
     }
 
     public void setReady(String userId, boolean ready) {
@@ -270,6 +513,7 @@ public class GameRoom {
 
             PlayerConnection bot = new PlayerConnection(botId, botId, true, resolvedType);
             connections.put(botId, bot);
+            seatStates.put(botId, new SeatRuntimeState());
             chipLedger.registerSeat(botId, gameConfig.getStartingChips());
             readyPlayers.add(botId);
             playerCountSnapshot = connections.size();
@@ -288,6 +532,7 @@ public class GameRoom {
             if (bot == null || !bot.isAiAgent()) return false;
 
             connections.remove(botId);
+            seatStates.remove(botId);
             readyPlayers.remove(botId);
             if (handNumber > 0) {
                 chipLedger.recordDeparture(botId);
@@ -304,17 +549,32 @@ public class GameRoom {
     public void startNewHand(String requestedBy) {
         actor.tell(() -> {
             if (!requestedBy.equals(hostId)) return;
+            if (!isSeatConnected(requestedBy)) return;
             if (status == RoomStatus.CLOSED || status == RoomStatus.PLAYING) return;
-            if (connections.size() < 2) return;
 
             if (status == RoomStatus.GAME_OVER) {
+                int startableSeats = 0;
+                long connectedHumans = 0;
                 for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
-                    if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
-                        return;
+                    String pid = entry.getKey();
+                    PlayerConnection conn = entry.getValue();
+                    if (!conn.isAiAgent()) {
+                        if (!isSeatConnected(pid)) {
+                            continue;
+                        }
+                        if (!readyPlayers.contains(pid)) {
+                            return;
+                        }
+                        connectedHumans++;
                     }
+                    startableSeats++;
+                }
+                if (connectedHumans < 1 || startableSeats < 2) {
+                    return;
                 }
                 scheduleSessionEnded(sessionId);
                 sessionId = null;
+                lastSessionSummary = null;
                 status = RoomStatus.WAITING;
                 handNumber = 0;
                 lastDealerSeatId = null;
@@ -329,6 +589,11 @@ public class GameRoom {
 
             List<String> eligibleSeatIds = selectEligibleSeatIds();
             if (eligibleSeatIds.size() < 2) return;
+
+            long connectedHumanCount = connections.entrySet().stream()
+                    .filter(e -> !e.getValue().isAiAgent() && isSeatConnected(e.getKey()))
+                    .count();
+            if (connectedHumanCount < 1) return;
 
             for (String seatId : eligibleSeatIds) {
                 PlayerConnection conn = connections.get(seatId);
@@ -347,15 +612,19 @@ public class GameRoom {
             int dealerIndexInActive = selectDealerIndexAndAdvance(eligibleSeatIds);
 
             List<PlayerState> seats = new ArrayList<>();
+            Map<String, PlayerConnection> participatingConnections = new LinkedHashMap<>();
             startingChipsThisHand.clear();
-            for (String userId : eligibleSeatIds) {
-                int chips = chipLedger.getChips(userId, gameConfig.getStartingChips());
-                startingChipsThisHand.put(userId, chips);
-                seats.add(new PlayerState(userId, chips));
+            for (String seatUserId : eligibleSeatIds) {
+                int chips = chipLedger.getChips(seatUserId, gameConfig.getStartingChips());
+                startingChipsThisHand.put(seatUserId, chips);
+                seats.add(new PlayerState(seatUserId, chips));
+                participatingConnections.put(seatUserId, connections.get(seatUserId));
             }
             chipLedger.recordHandStartChips(startingChipsThisHand);
 
             lastPotAmount = 0;
+            lastGameResult = null;
+            clearTurnDeadline();
             aiDecisionsThisHand.clear();
             long seed = System.nanoTime();
             currentGameState = engine.startNewHand(gameConfig, seats, dealerIndexInActive, seed, handNumber);
@@ -364,7 +633,7 @@ public class GameRoom {
 
             if (replayRecorder != null) {
                 replayRecorder.onHandStarted(sessionId, roomId, handNumber, currentGameState,
-                        new LinkedHashMap<>(connections), new LinkedHashMap<>(startingChipsThisHand),
+                        participatingConnections, new LinkedHashMap<>(startingChipsThisHand),
                         gameConfig.getSmallBlind(), gameConfig.getBigBlind());
             }
 
@@ -380,14 +649,10 @@ public class GameRoom {
     }
 
     public void applyAction(String userId, Action action) {
-        actor.tell(() -> applyActionInternal(userId, action));
+        actor.tell(() -> applyActionInternal(userId, action, null, false));
     }
 
-    private void applyActionInternal(String userId, Action action) {
-        applyActionInternal(userId, action, null);
-    }
-
-    private void applyActionInternal(String userId, Action action, AgentDecision aiDecision) {
+    private void applyActionInternal(String userId, Action action, AgentDecision aiDecision, boolean isTimeoutOrFallback) {
         if (currentGameState == null || status != RoomStatus.PLAYING) return;
 
         PlayerState current = currentGameState.getCurrentPlayer();
@@ -419,11 +684,24 @@ public class GameRoom {
             } else {
                 broadcastService.sendToUser(userId, "/queue/error",
                         new ErrorMessage(e.getMessage(), "INVALID_ACTION"));
-                // Re-arm turn timeout for the human player after an invalid action
-                handleCurrentPlayer();
+                // Turn Time Budget Invariant: NEVER reset full timeout on INVALID_ACTION;
+                // re-arm using only the remaining time before currentTurnDeadlineEpochMs.
+                rearmHumanTurnWithRemainingTime(handNumber, userId);
                 return;
             }
         }
+
+        // Manual valid human action restores full 30s timeout for subsequent turns
+        PlayerConnection actedConn = connections.get(userId);
+        if (!isTimeoutOrFallback && actedConn != null && !actedConn.isAiAgent()) {
+            SeatRuntimeState seatState = seatStates.get(userId);
+            if (seatState != null) {
+                seatState.shortenedTurnTimeout = false;
+                seatState.disconnectedGraceTurnPending = false;
+            }
+        }
+
+        clearTurnDeadline();
 
         if (aiDecision != null) {
             aiDecisionsThisHand.add(DecisionTelemetryMapper.toView(
@@ -471,6 +749,7 @@ public class GameRoom {
 
     private void handleSettled() {
         cancelPendingTurnTask();
+        clearTurnDeadline();
         status = RoomStatus.WAITING;
         metrics.recordHandSettled();
 
@@ -547,7 +826,12 @@ public class GameRoom {
         List<String> eligible = new ArrayList<>();
         for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
             String seatId = entry.getKey();
-            if (modePolicy.isSeatEligibleForHand(seatId, chipLedger, entry.getValue())) {
+            PlayerConnection conn = entry.getValue();
+            if (!conn.isAiAgent() && !isSeatConnected(seatId)) {
+                // Disconnected human sits out without blocking the next hand
+                continue;
+            }
+            if (modePolicy.isSeatEligibleForHand(seatId, chipLedger, conn)) {
                 eligible.add(seatId);
             }
         }
@@ -606,28 +890,45 @@ public class GameRoom {
 
     private RoomStateMessage buildRoomStateMessage() {
         List<RoomStateMessage.PlayerSlot> slots = new ArrayList<>();
+        long connectedHumanCount = 0;
+
         for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
             String pid = entry.getKey();
             PlayerConnection conn = entry.getValue();
             boolean isReady = readyPlayers.contains(pid);
             boolean isHost = pid.equals(hostId);
+            boolean connected = conn.isAiAgent() || isSeatConnected(pid);
+
             RoomStateMessage.PlayerSlot slot = new RoomStateMessage.PlayerSlot(
                     pid, isReady, conn.isAiAgent(), isHost, conn.getAgentType());
             slot.setChips(chipLedger.getChips(pid, gameConfig.getStartingChips()));
             slot.setEliminated(chipLedger.isEliminated(pid));
+            slot.setConnected(connected);
             slots.add(slot);
+
+            if (!conn.isAiAgent() && connected) {
+                connectedHumanCount++;
+            }
         }
 
         boolean allReady = true;
         int startableSeatCount;
         if (status == RoomStatus.GAME_OVER) {
-            startableSeatCount = connections.size();
+            int count = 0;
             for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
-                if (!entry.getValue().isAiAgent() && !readyPlayers.contains(entry.getKey())) {
-                    allReady = false;
-                    break;
+                String pid = entry.getKey();
+                PlayerConnection conn = entry.getValue();
+                if (!conn.isAiAgent()) {
+                    if (!isSeatConnected(pid)) {
+                        continue;
+                    }
+                    if (!readyPlayers.contains(pid)) {
+                        allReady = false;
+                    }
                 }
+                count++;
             }
+            startableSeatCount = count;
         } else {
             List<String> eligibleSeatIds = selectEligibleSeatIds();
             startableSeatCount = eligibleSeatIds.size();
@@ -639,8 +940,8 @@ public class GameRoom {
                 }
             }
         }
-        long humanCount = connections.values().stream().filter(c -> !c.isAiAgent()).count();
-        boolean canStart = allReady && humanCount >= 1 && startableSeatCount >= 2;
+
+        boolean canStart = allReady && connectedHumanCount >= 1 && startableSeatCount >= 2;
 
         RoomStateMessage msg = new RoomStateMessage(roomId, name, hostId, slots, canStart,
                 gameConfig.getMaxPlayers());
@@ -655,19 +956,48 @@ public class GameRoom {
 
         long duration = System.currentTimeMillis() - sessionStartTime;
         SessionSummaryMessage msg = new SessionSummaryMessage(roomId, handNumber, duration, summaries);
+        lastSessionSummary = msg;
         broadcastService.sendToRoom(roomId, msg);
     }
 
-    private void broadcastGameState() {
+    private Map<String, String> buildAgentTypeMap() {
         Map<String, String> agentTypeMap = new HashMap<>();
         for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
             if (entry.getValue().getAgentType() != null) {
                 agentTypeMap.put(entry.getKey(), entry.getValue().getAgentType());
             }
         }
+        return agentTypeMap;
+    }
+
+    private Set<String> collectDisconnectedSeats() {
+        Set<String> disconnected = new HashSet<>();
+        for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+            if (!entry.getValue().isAiAgent() && !isSeatConnected(entry.getKey())) {
+                disconnected.add(entry.getKey());
+            }
+        }
+        return disconnected;
+    }
+
+    private void broadcastGameState() {
+        Map<String, String> agentTypeMap = buildAgentTypeMap();
+        Set<String> disconnectedSeats = collectDisconnectedSeats();
         for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
             String userId = entry.getKey();
-            GameStateMessage msg = GameStateProjection.toPlayerView(roomId, currentGameState, userId, agentTypeMap);
+            GameStateMessage msg = GameStateProjection.toPlayerView(
+                    roomId, currentGameState, userId, agentTypeMap, disconnectedSeats);
+            broadcastService.sendToUser(userId, "/queue/game-state", msg);
+        }
+    }
+
+    private void broadcastGameStateExcept(String excludedUserId, Map<String, String> agentTypeMap,
+                                          Set<String> disconnectedSeats) {
+        for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+            String userId = entry.getKey();
+            if (userId.equals(excludedUserId)) continue;
+            GameStateMessage msg = GameStateProjection.toPlayerView(
+                    roomId, currentGameState, userId, agentTypeMap, disconnectedSeats);
             broadcastService.sendToUser(userId, "/queue/game-state", msg);
         }
     }
@@ -681,6 +1011,7 @@ public class GameRoom {
         result.setPotAmount(lastPotAmount);
         result.setChipChanges(chipChanges);
         result.setAiDecisions(new ArrayList<>(aiDecisionsThisHand));
+        lastGameResult = result;
         broadcastService.sendToRoom(roomId, result);
     }
 
@@ -718,12 +1049,13 @@ public class GameRoom {
         PlayerConnection conn = connections.get(seatId);
 
         if (conn == null) {
-            // Disconnected seat still present in GameState — auto-fold to keep hand moving
-            applyActionInternal(seatId, new FoldAction(seatId));
+            // Seat already removed from room while still present in GameState — auto-fold to keep hand moving
+            applyActionInternal(seatId, new FoldAction(seatId), null, true);
             return;
         }
 
         if (conn.isAiAgent()) {
+            clearTurnDeadline();
             final BuiltinAgent agent = selectAgent(conn);
             final String requestedAgentType = conn.getAgentType() != null ? conn.getAgentType() : "simple";
             final String scopedGameId = roomId + ":" + seatId;
@@ -755,38 +1087,102 @@ public class GameRoom {
                             fallback = true;
                         }
                         metrics.recordAiDecision(requestedAgentType, fallback, System.nanoTime() - startNanos);
-                        applyActionIfCurrent(expectedHand, expectedTurnSeq, seatId, chosenAction, decision);
+                        applyActionIfCurrent(expectedHand, expectedTurnSeq, seatId, chosenAction, decision, false);
                     });
                 } catch (RejectedExecutionException e) {
                     log.warn("AI executor saturated for room {} hand {} seat {}; applying safe fallback",
                             roomId, expectedHand, seatId);
                     metrics.recordAiDecision(requestedAgentType, true, 0L);
                     applyActionIfCurrent(expectedHand, expectedTurnSeq, seatId,
-                            safeFallbackAction(stateSnapshot, current), null);
+                            safeFallbackAction(stateSnapshot, current), null, true);
                 }
             }, AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
         } else {
-            ActionRequiredMessage msg = buildActionRequiredMessage(stateSnapshot, current);
-            broadcastService.sendToUser(seatId, "/queue/action-required", msg);
+            SeatRuntimeState seatState = seatStates.computeIfAbsent(seatId, k -> new SeatRuntimeState());
+            long timeoutMs = resolveTurnTimeoutMs(seatState);
+            currentTurnDeadlineEpochMs = System.currentTimeMillis() + timeoutMs;
+            currentTurnHandNumber = expectedHand;
+            currentTurnSeatId = seatId;
 
-            pendingTurnTask = turnScheduler.schedule(() -> {
-                Action fallbackAction = safeFallbackAction(stateSnapshot, current);
-                actor.tell(() -> {
-                    if (applyActionIfCurrentInternal(expectedHand, expectedTurnSeq, seatId, fallbackAction, null)) {
-                        metrics.recordTurnTimeout();
-                        log.info("Room {} hand {} player {} timed out; applying {}",
-                                roomId, expectedHand, seatId, fallbackAction.getType());
-                    }
-                });
-            }, HUMAN_TURN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (seatState.connected) {
+                ActionRequiredMessage msg = buildActionRequiredMessage(
+                        stateSnapshot, current, (int) Math.min(Integer.MAX_VALUE, timeoutMs));
+                broadcastService.sendToUser(seatId, "/queue/action-required", msg);
+            }
+
+            scheduleHumanTurnTimeout(expectedHand, expectedTurnSeq, seatId, stateSnapshot, current, timeoutMs);
         }
     }
 
-    private ActionRequiredMessage buildActionRequiredMessage(GameState state, PlayerState current) {
+    private long resolveTurnTimeoutMs(SeatRuntimeState seatState) {
+        if (!seatState.connected) {
+            if (seatState.disconnectedGraceTurnPending) {
+                seatState.disconnectedGraceTurnPending = false;
+                seatState.shortenedTurnTimeout = true;
+                return timeoutConfig.humanTurnTimeoutMs();
+            }
+            seatState.shortenedTurnTimeout = true;
+            return timeoutConfig.disconnectedTurnTimeoutMs();
+        }
+        return seatState.shortenedTurnTimeout
+                ? timeoutConfig.disconnectedTurnTimeoutMs()
+                : timeoutConfig.humanTurnTimeoutMs();
+    }
+
+    private void rearmHumanTurnWithRemainingTime(int expectedHand, String seatId) {
+        if (currentGameState == null || status != RoomStatus.PLAYING) return;
+        PlayerState current = currentGameState.getCurrentPlayer();
+        if (current == null || !current.getSeatId().equals(seatId)) return;
+
+        if (currentTurnHandNumber != expectedHand || !seatId.equals(currentTurnSeatId) || currentTurnDeadlineEpochMs <= 0L) {
+            handleCurrentPlayer();
+            return;
+        }
+
+        long remainingMs = currentTurnDeadlineEpochMs - System.currentTimeMillis();
+        long expectedTurnSeq = ++turnSequence;
+        if (remainingMs <= 0L) {
+            executeHumanTurnTimeout(expectedHand, expectedTurnSeq, seatId, currentGameState, current);
+            return;
+        }
+        scheduleHumanTurnTimeout(expectedHand, expectedTurnSeq, seatId, currentGameState, current, remainingMs);
+    }
+
+    private void scheduleHumanTurnTimeout(int expectedHand, long expectedTurnSeq, String seatId,
+                                          GameState stateSnapshot, PlayerState current, long delayMs) {
+        pendingTurnTask = turnScheduler.schedule(() ->
+                actor.tell(() -> executeHumanTurnTimeout(expectedHand, expectedTurnSeq, seatId, stateSnapshot, current)),
+                Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
+    }
+
+    private void executeHumanTurnTimeout(int expectedHand, long expectedTurnSeq, String seatId,
+                                         GameState stateSnapshot, PlayerState current) {
+        if (status != RoomStatus.PLAYING || currentGameState == null
+                || handNumber != expectedHand || turnSequence != expectedTurnSeq) {
+            return;
+        }
+        PlayerState liveCurrent = currentGameState.getCurrentPlayer();
+        if (liveCurrent == null || !liveCurrent.getSeatId().equals(seatId)) {
+            return;
+        }
+        SeatRuntimeState seatState = seatStates.get(seatId);
+        if (seatState != null) {
+            // Both online AFK timeout and disconnected timeout shorten subsequent turns to 10s
+            seatState.shortenedTurnTimeout = true;
+            seatState.disconnectedGraceTurnPending = false;
+        }
+        Action fallbackAction = safeFallbackAction(currentGameState, liveCurrent);
+        metrics.recordTurnTimeout();
+        log.info("Room {} hand {} player {} timed out; applying {}",
+                roomId, expectedHand, seatId, fallbackAction.getType());
+        applyActionInternal(seatId, fallbackAction, null, true);
+    }
+
+    private ActionRequiredMessage buildActionRequiredMessage(GameState state, PlayerState current, int timeLimitMs) {
         ActionRequiredMessage msg = new ActionRequiredMessage();
         msg.setGameId(roomId + "_" + handNumber);
         msg.setSeatId(current.getSeatId());
-        msg.setTimeLimitMs((int) HUMAN_TURN_TIMEOUT_MS);
+        msg.setTimeLimitMs(Math.max(0, timeLimitMs));
 
         int currentBet = state.getCurrentBet();
         int toCall = Math.max(0, currentBet - current.getRoundContribution());
@@ -825,12 +1221,13 @@ public class GameRoom {
     }
 
     private void applyActionIfCurrent(int expectedHand, long expectedTurnSeq, String expectedSeatId,
-                                      Action action, AgentDecision aiDecision) {
-        actor.tell(() -> applyActionIfCurrentInternal(expectedHand, expectedTurnSeq, expectedSeatId, action, aiDecision));
+                                      Action action, AgentDecision aiDecision, boolean isTimeoutOrFallback) {
+        actor.tell(() -> applyActionIfCurrentInternal(
+                expectedHand, expectedTurnSeq, expectedSeatId, action, aiDecision, isTimeoutOrFallback));
     }
 
     private boolean applyActionIfCurrentInternal(int expectedHand, long expectedTurnSeq, String expectedSeatId,
-                                                 Action action, AgentDecision aiDecision) {
+                                                 Action action, AgentDecision aiDecision, boolean isTimeoutOrFallback) {
         if (status != RoomStatus.PLAYING || currentGameState == null
                 || handNumber != expectedHand || turnSequence != expectedTurnSeq) {
             return false;
@@ -839,8 +1236,35 @@ public class GameRoom {
         if (current == null || !current.getSeatId().equals(expectedSeatId)) {
             return false;
         }
-        applyActionInternal(expectedSeatId, action, aiDecision);
+        applyActionInternal(expectedSeatId, action, aiDecision, isTimeoutOrFallback);
         return true;
+    }
+
+    private boolean isSeatConnected(String userId) {
+        SeatRuntimeState state = seatStates.get(userId);
+        return state == null || state.connected;
+    }
+
+    private String findNextConnectedHuman(String excludedUserId) {
+        for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+            String pid = entry.getKey();
+            if (!pid.equals(excludedUserId) && !entry.getValue().isAiAgent() && isSeatConnected(pid)) {
+                return pid;
+            }
+        }
+        return null;
+    }
+
+    private void clearTurnDeadline() {
+        currentTurnDeadlineEpochMs = 0L;
+        currentTurnHandNumber = -1;
+        currentTurnSeatId = null;
+    }
+
+    private void cancelAllGraceTasks() {
+        for (SeatRuntimeState seatState : seatStates.values()) {
+            seatState.cancelGraceTask();
+        }
     }
 
     private void scheduleSessionEnded(String finishedSessionId) {
@@ -878,9 +1302,12 @@ public class GameRoom {
             }
             turnSequence++;
             cancelPendingTurnTask();
+            clearTurnDeadline();
+            cancelAllGraceTasks();
             scheduleSessionEnded(sessionId);
             sessionId = null;
             connections.clear();
+            seatStates.clear();
             playerCountSnapshot = 0;
             status = RoomStatus.CLOSED;
             return null;
@@ -899,7 +1326,12 @@ public class GameRoom {
     String getLastDealerSeatId() { return actor.ask(() -> lastDealerSeatId, null); }
     int getPlayerChips(String userId) { return actor.ask(() -> chipLedger.getChips(userId, 0), 0); }
     boolean isPlayerEliminated(String userId) { return actor.ask(() -> chipLedger.isEliminated(userId), false); }
-    GameState getCurrentGameStateSnapshot() { return actor.ask(() -> currentGameState, null); }
+    public boolean isPlayerConnected(String userId) {
+        return actor.ask(() -> connections.containsKey(userId) && isSeatConnected(userId), false);
+    }
     boolean isActorAlive() { return actor.isAlive(); }
     void awaitIdle() { actor.ask(() -> null, null); }
+    long getCurrentTurnDeadlineEpochMs() { return actor.ask(() -> currentTurnDeadlineEpochMs, 0L); }
+    int getHandNumber() { return actor.ask(() -> handNumber, 0); }
+    GameState getCurrentGameStateSnapshot() { return actor.ask(() -> currentGameState, null); }
 }

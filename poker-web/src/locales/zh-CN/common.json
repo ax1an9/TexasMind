@@ -44,5 +44,12 @@
   "grade_BEST": "最佳",
   "grade_GOOD": "合理",
   "grade_INACCURACY": "偏差",
-  "grade_MISTAKE": "失误"
+  "grade_MISTAKE": "失误",
+  "reconnectingBanner": "连接已断开，正在重连...",
+  "connectingBanner": "正在连接服务器...",
+  "sessionReplacedTitle": "已在另一标签页登录",
+  "sessionReplacedDesc": "当前会话已被同一账号的另一标签页或设备接管，已停止自动重连。",
+  "backToLogin": "重新登录",
+  "resumeExpiredNotice": "断线超过 120 秒已自动退出房间。",
+  "resumeClosedNotice": "原房间已关闭或不可用，已返回大厅。"
 }

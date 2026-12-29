@@ -14,6 +14,7 @@ public class PlayerView {
     private String handRankDisplay; // e.g. "Full House", human-readable
     private String agentType; // "simple", "react", or null for humans
     private boolean canReopenRaise = true;
+    private boolean disconnected;
 
     public PlayerView() {}
 
@@ -39,4 +40,6 @@ public class PlayerView {
     public void setAgentType(String agentType) { this.agentType = agentType; }
     public boolean isCanReopenRaise() { return canReopenRaise; }
     public void setCanReopenRaise(boolean canReopenRaise) { this.canReopenRaise = canReopenRaise; }
+    public boolean isDisconnected() { return disconnected; }
+    public void setDisconnected(boolean disconnected) { this.disconnected = disconnected; }
 }

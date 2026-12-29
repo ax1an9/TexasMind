@@ -31,5 +31,8 @@
   "spectatorBanner": "You have been eliminated and are now spectating (hole cards hidden).",
   "actionCappedHint": "Raising is locked for this round because the previous all-in was below the minimum raise.",
   "rankHeader": "Rank",
-  "departedBadge": "Left table"
+  "departedBadge": "Left table",
+  "reconnectingBadge": "Reconnecting...",
+  "spectatingUntilNextHand": "Reconnected — watching current hand, you will automatically join the next hand.",
+  "turnTimeRemaining": "{{sec}}s"
 }

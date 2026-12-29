@@ -44,5 +44,12 @@
   "grade_BEST": "最佳",
   "grade_GOOD": "合理",
   "grade_INACCURACY": "偏差",
-  "grade_MISTAKE": "失誤"
+  "grade_MISTAKE": "失誤",
+  "reconnectingBanner": "連線已中斷，正在重新連線...",
+  "connectingBanner": "正在連線伺服器...",
+  "sessionReplacedTitle": "已在另一分頁登入",
+  "sessionReplacedDesc": "目前工作階段已被同一帳號的另一分頁或裝置接管，已停止自動重連。",
+  "backToLogin": "重新登入",
+  "resumeExpiredNotice": "斷線超過 120 秒已自動退出房間。",
+  "resumeClosedNotice": "原房間已關閉或不可用，已返回大廳。"
 }

@@ -745,6 +745,32 @@
   color: var(--text-secondary);
 }
 
+.playerSlotDisconnected {
+  opacity: 0.65;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.reconnectingBadge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.spectatorBanner {
+  align-self: center;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 @media (max-width: 1120px), (max-height: 680px) {
   .game {
     height: auto;

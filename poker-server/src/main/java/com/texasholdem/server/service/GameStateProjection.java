@@ -6,9 +6,11 @@ import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.*;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public class GameStateProjection {
@@ -30,6 +32,12 @@ public class GameStateProjection {
 
     public static GameStateMessage toPlayerView(String roomId, GameState state, String viewerId,
                                                 Map<String, String> agentTypeMap) {
+        return toPlayerView(roomId, state, viewerId, agentTypeMap, Collections.emptySet());
+    }
+
+    public static GameStateMessage toPlayerView(String roomId, GameState state, String viewerId,
+                                                Map<String, String> agentTypeMap,
+                                                Set<String> disconnectedSeatIds) {
         GameStateMessage msg = new GameStateMessage();
         msg.setGameId(roomId + "_" + state.getHandNumber());
         msg.setRoomId(roomId);
@@ -81,6 +89,7 @@ public class GameStateProjection {
             if (agentTypeMap != null && agentTypeMap.containsKey(p.getSeatId())) {
                 pv.setAgentType(agentTypeMap.get(p.getSeatId()));
             }
+            pv.setDisconnected(disconnectedSeatIds != null && disconnectedSeatIds.contains(p.getSeatId()));
             playerViews.add(pv);
         }
         msg.setPlayers(playerViews);

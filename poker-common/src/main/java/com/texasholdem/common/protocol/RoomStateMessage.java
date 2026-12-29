@@ -49,6 +49,7 @@ public class RoomStateMessage extends ServerMessage {
         private String agentType; // "simple", "react", or null
         private int chips;
         private boolean eliminated;
+        private boolean connected = true;
 
         public PlayerSlot() {}
 
@@ -78,5 +79,7 @@ public class RoomStateMessage extends ServerMessage {
         public void setChips(int chips) { this.chips = chips; }
         public boolean isEliminated() { return eliminated; }
         public void setEliminated(boolean eliminated) { this.eliminated = eliminated; }
+        public boolean isConnected() { return connected; }
+        public void setConnected(boolean connected) { this.connected = connected; }
     }
 }

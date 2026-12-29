@@ -6,22 +6,23 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
  * Lightweight session-token authentication service (no Spring Security overhead).
- * Prevents nickname spoofing on both STOMP WebSocket and REST endpoints.
+ * Prevents nickname spoofing on both STOMP WebSocket and REST endpoints, and tracks
+ * the active STOMP session ID per user to prevent disconnect/reconnect race conditions.
  */
 @Service
 public class AuthService {
     private static final Pattern VALID_NICKNAME = Pattern.compile("^[\\p{L}\\p{N}_\\- ]{1,24}$");
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String LEGACY_SESSION_ID = "__legacy__";
 
     private final Map<String, String> tokenToUser = new ConcurrentHashMap<>();
     private final Map<String, String> userToToken = new ConcurrentHashMap<>();
-    private final Set<String> onlineUsers = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> activeSessionByUser = new ConcurrentHashMap<>();
 
     public AuthSession login(String rawNickname, String existingToken) {
         if (rawNickname == null || rawNickname.trim().isEmpty()) {
@@ -42,7 +43,7 @@ public class AuthService {
         }
 
         synchronized (this) {
-            if (onlineUsers.contains(nickname)) {
+            if (activeSessionByUser.containsKey(nickname)) {
                 throw new IllegalStateException("Nickname is currently online in another session");
             }
             // Invalidate any stale offline token for this nickname
@@ -76,20 +77,62 @@ public class AuthService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * Atomically replaces the active STOMP session for {@code userId} with {@code newSessionId}.
+     *
+     * @return the previous distinct STOMP session ID if one was active (excluding legacy markers),
+     *         or {@code null} if none existed or it matched {@code newSessionId}.
+     */
+    public String replaceOnlineSession(String userId, String newSessionId) {
+        if (userId == null) {
+            return null;
+        }
+        String effectiveId = (newSessionId != null && !newSessionId.isBlank())
+                ? newSessionId
+                : LEGACY_SESSION_ID;
+        String previous = activeSessionByUser.put(userId, effectiveId);
+        if (previous == null || previous.equals(effectiveId) || LEGACY_SESSION_ID.equals(previous)) {
+            return null;
+        }
+        return previous;
+    }
+
+    /**
+     * Atomically marks {@code userId} offline only if {@code sessionId} matches the current active session.
+     * Prevents late disconnect events from an old connection from evicting a newer reconnected session.
+     */
+    public boolean markOfflineIfCurrent(String userId, String sessionId) {
+        if (userId == null) {
+            return false;
+        }
+        if (sessionId == null || sessionId.isBlank()) {
+            return activeSessionByUser.remove(userId) != null;
+        }
+        return activeSessionByUser.remove(userId, sessionId);
+    }
+
+    public boolean isOnline(String userId) {
+        return userId != null && activeSessionByUser.containsKey(userId);
+    }
+
+    public String getActiveSessionId(String userId) {
+        return userId != null ? activeSessionByUser.get(userId) : null;
+    }
+
     public void markOnline(String userId) {
         if (userId != null) {
-            onlineUsers.add(userId);
+            activeSessionByUser.put(userId, LEGACY_SESSION_ID);
         }
     }
 
     public void markOffline(String userId) {
         if (userId != null) {
-            onlineUsers.remove(userId);
+            activeSessionByUser.remove(userId);
         }
     }
 
     public int getOnlineUserCount() {
-        return onlineUsers.size();
+        return activeSessionByUser.size();
     }
 
     public void logout(String token) {
@@ -99,7 +142,7 @@ public class AuthService {
             String userId = tokenToUser.remove(normalized);
             if (userId != null) {
                 userToToken.remove(userId, normalized);
-                onlineUsers.remove(userId);
+                activeSessionByUser.remove(userId);
             }
         }
     }

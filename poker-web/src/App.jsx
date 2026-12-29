@@ -10,14 +10,29 @@ import styles from './App.module.css';
 
 export default function App() {
   const { t } = useTranslation(['common']);
-  const { connected, connecting, authError, connect, send } = useWebSocket();
+  const {
+    connecting,
+    connectionState,
+    userId,
+    activeRoom,
+    clearActiveRoom,
+    sessionReplaced,
+    resetAfterSessionReplaced,
+    authError,
+    connect,
+    send,
+  } = useWebSocket();
   const [inputId, setInputId] = useState('');
   const [currentRoom, setCurrentRoom] = useState(null);
   const [initialRoomState, setInitialRoomState] = useState(null);
   const [viewingProfile, setViewingProfile] = useState(null);
   const [viewingReplays, setViewingReplays] = useState(false);
+  const [lobbyNotice, setLobbyNotice] = useState(null);
+
+  const effectiveRoom = currentRoom || activeRoom;
 
   const handleJoinRoom = useCallback((roomId, roomName, roomState) => {
+    setLobbyNotice(null);
     setCurrentRoom({ roomId, roomName });
     setInitialRoomState(roomState || null);
   }, []);
@@ -30,7 +45,40 @@ export default function App() {
     setViewingReplays(true);
   }, []);
 
-  if (!connected) {
+  const handleResumeFailed = useCallback((reason) => {
+    setCurrentRoom(null);
+    setInitialRoomState(null);
+    clearActiveRoom();
+    const notice = reason === 'GRACE_EXPIRED_OR_CLOSED'
+      ? t('common:resumeExpiredNotice')
+      : t('common:resumeClosedNotice');
+    setLobbyNotice(notice);
+  }, [clearActiveRoom, t]);
+
+  if (sessionReplaced) {
+    return (
+      <div className={styles.login}>
+        <div className={styles.loginCard}>
+          <h1 className={styles.loginTitle}>{t('common:sessionReplacedTitle')}</h1>
+          <p className={styles.loginSub}>{t('common:sessionReplacedDesc')}</p>
+          <button
+            type="button"
+            className={styles.loginBtn}
+            onClick={() => {
+              setCurrentRoom(null);
+              setInitialRoomState(null);
+              resetAfterSessionReplaced();
+            }}
+          >
+            {t('common:backToLogin')}
+          </button>
+          <div className={styles.langRow}><LanguageSwitcher /></div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!userId) {
     return (
       <div className={styles.login}>
         <div className={styles.loginCard}>
@@ -58,34 +106,52 @@ export default function App() {
     );
   }
 
+  const showReconnectBanner = connectionState === 'RECONNECTING' || connectionState === 'CONNECTING';
+  const bannerText = connectionState === 'RECONNECTING'
+    ? t('common:reconnectingBanner')
+    : t('common:connectingBanner');
+
+  let content;
   if (viewingProfile) {
-    return <Profile playerId={viewingProfile} onBack={() => setViewingProfile(null)} />;
-  }
-
-  if (viewingReplays) {
-    return <Replay onBack={() => setViewingReplays(false)} />;
-  }
-
-  if (currentRoom) {
-    return (
+    content = <Profile playerId={viewingProfile} onBack={() => setViewingProfile(null)} />;
+  } else if (viewingReplays) {
+    content = <Replay onBack={() => setViewingReplays(false)} />;
+  } else if (effectiveRoom) {
+    content = (
       <Game
-        roomId={currentRoom.roomId}
-        roomName={currentRoom.roomName}
+        roomId={effectiveRoom.roomId}
+        roomName={effectiveRoom.roomName}
         initialRoomState={initialRoomState}
+        onResumeFailed={handleResumeFailed}
         onLeave={() => {
-          send('/app/room/leave', { roomId: currentRoom.roomId });
+          send('/app/room/leave', { roomId: effectiveRoom.roomId });
           setCurrentRoom(null);
           setInitialRoomState(null);
+          clearActiveRoom();
         }}
+      />
+    );
+  } else {
+    content = (
+      <Lobby
+        notice={lobbyNotice}
+        onDismissNotice={() => setLobbyNotice(null)}
+        onJoinRoom={handleJoinRoom}
+        onOpenProfile={handleOpenProfile}
+        onOpenReplays={handleOpenReplays}
       />
     );
   }
 
   return (
-    <Lobby
-      onJoinRoom={handleJoinRoom}
-      onOpenProfile={handleOpenProfile}
-      onOpenReplays={handleOpenReplays}
-    />
+    <>
+      {showReconnectBanner && (
+        <div className={styles.reconnectBanner} role="status" aria-live="polite">
+          <span className={styles.reconnectDot} />
+          <span>{bannerText}</span>
+        </div>
+      )}
+      {content}
+    </>
   );
 }

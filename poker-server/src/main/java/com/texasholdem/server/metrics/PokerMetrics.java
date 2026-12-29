@@ -21,6 +21,9 @@ public class PokerMetrics {
     private final Counter handsStarted;
     private final Counter handsSettled;
     private final Counter turnTimeouts;
+    private final Counter playersDisconnected;
+    private final Counter playersReconnected;
+    private final Counter playersDisconnectExpired;
 
     public PokerMetrics(MeterRegistry registry) {
         this.registry = registry != null ? registry : new SimpleMeterRegistry();
@@ -32,6 +35,15 @@ public class PokerMetrics {
                 .register(this.registry);
         this.turnTimeouts = Counter.builder("texasholdem.turns.timeout")
                 .description("Total number of human player turn timeouts")
+                .register(this.registry);
+        this.playersDisconnected = Counter.builder("texasholdem.players.disconnected")
+                .description("Total number of human player disconnects entering grace period")
+                .register(this.registry);
+        this.playersReconnected = Counter.builder("texasholdem.players.reconnected")
+                .description("Total number of human player reconnections during grace period")
+                .register(this.registry);
+        this.playersDisconnectExpired = Counter.builder("texasholdem.players.disconnect_expired")
+                .description("Total number of disconnected players removed after grace expiry")
                 .register(this.registry);
     }
 
@@ -77,6 +89,18 @@ public class PokerMetrics {
 
     public void recordTurnTimeout() {
         turnTimeouts.increment();
+    }
+
+    public void recordPlayerDisconnected() {
+        playersDisconnected.increment();
+    }
+
+    public void recordPlayerReconnected() {
+        playersReconnected.increment();
+    }
+
+    public void recordPlayerDisconnectExpired() {
+        playersDisconnectExpired.increment();
     }
 
     public void recordAiDecision(String agentType, boolean fallback, long durationNanos) {
