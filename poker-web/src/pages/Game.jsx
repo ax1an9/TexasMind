@@ -12,9 +12,9 @@ import { getAgentLabel } from '../utils/agentLabels';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import styles from './Game.module.css';
 
-export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
+export default function Game({ roomId, roomName, initialRoomState, onLeave, onResumeFailed }) {
   const { t } = useTranslation(['game', 'common']);
-  const { connected, send, subscribe, userId } = useWebSocket();
+  const { connected, reconnectCount, send, subscribe, userId } = useWebSocket();
   const [gameState, setGameState] = useState(null);
   const [gameResult, setGameResult] = useState(null);
   const [sessionSummary, setSessionSummary] = useState(null);
@@ -25,12 +25,23 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const [actionError, setActionError] = useState(null);
   const [lastPotAmount, setLastPotAmount] = useState(0);
   const [selectedBotType, setSelectedBotType] = useState('monte_carlo');
+  const [topicAuth, setTopicAuth] = useState({ roomId: null, epoch: 0 });
   const prevPhaseRef = useRef(null);
   const prevHandRef = useRef(null);
+  const reconnectCountRef = useRef(reconnectCount);
+  const onResumeFailedRef = useRef(onResumeFailed);
 
   useEffect(() => {
-    if (!connected) return;
+    reconnectCountRef.current = reconnectCount;
+  }, [reconnectCount]);
 
+  useEffect(() => {
+    onResumeFailedRef.current = onResumeFailed;
+  }, [onResumeFailed]);
+
+  // Persistent user-queue subscriptions stay registered across temporary disconnects;
+  // WebSocketContext re-attaches them onConnect BEFORE incrementing reconnectCount.
+  useEffect(() => {
     const safeParse = (body) => {
       try { return JSON.parse(body); } catch { return null; }
     };
@@ -76,7 +87,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
     const unsub2 = subscribe('/user/queue/action-required', (msg) => {
       const data = safeParse(msg.body);
       if (data?.gameId && !data.gameId.startsWith(roomId + '_')) return;
-      setActionRequired(data);
+      setActionRequired({ ...data, receivedAt: Date.now() });
       setActionError(null);
       setIsMyTurn(true);
     });
@@ -88,7 +99,64 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
       setHint(data);
     });
 
-    const unsub4 = subscribe('/topic/room/' + roomId, (msg) => {
+    const unsub4 = subscribe('/user/queue/room-state', (msg) => {
+      const data = safeParse(msg.body);
+      if (!data) return;
+      if (data.roomId && data.roomId !== roomId) return;
+      setRoomState(data);
+    });
+
+    const unsub5 = subscribe('/user/queue/game-result', (msg) => {
+      const data = safeParse(msg.body);
+      if (!data) return;
+      if (data.gameId && !data.gameId.startsWith(roomId + '_')) return;
+      setGameResult(data);
+    });
+
+    const unsub6 = subscribe('/user/queue/session-summary', (msg) => {
+      const data = safeParse(msg.body);
+      if (!data) return;
+      if (data.roomId && data.roomId !== roomId) return;
+      setSessionSummary(data);
+    });
+
+    const unsub7 = subscribe('/user/queue/room-resume', (msg) => {
+      const data = safeParse(msg.body);
+      if (!data) return;
+      if (data.resumed) {
+        setActionError(null);
+        setTopicAuth({ roomId, epoch: reconnectCountRef.current || 1 });
+      } else {
+        onResumeFailedRef.current?.(data.reason || 'GRACE_EXPIRED_OR_CLOSED');
+      }
+    });
+
+    const unsub8 = subscribe('/user/queue/error', (msg) => {
+      const data = safeParse(msg.body);
+      if (!data?.message) return;
+      setActionError(data.message);
+      if (data.errorCode === 'INVALID_ACTION' || data.code === 'INVALID_ACTION') {
+        setIsMyTurn(true);
+      }
+    });
+
+    return () => {
+      unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); unsub6(); unsub7(); unsub8();
+    };
+  }, [roomId, subscribe, userId, send]);
+
+  // Subscribe to /topic/room/{roomId} ONLY after ROOM_RESUME(true) confirms active membership
+  // for the current connection epoch, preventing unauthorized-subscribe STOMP errors on expired grace.
+  useEffect(() => {
+    if (!connected || topicAuth.roomId !== roomId || topicAuth.epoch === 0 || topicAuth.epoch !== reconnectCount) {
+      return undefined;
+    }
+
+    const safeParse = (body) => {
+      try { return JSON.parse(body); } catch { return null; }
+    };
+
+    const unsubTopic = subscribe('/topic/room/' + roomId, (msg) => {
       const data = safeParse(msg.body);
       if (!data) return;
       if (data.type === 'GAME_RESULT') {
@@ -100,26 +168,14 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
       }
     });
 
-    const unsub5 = subscribe('/user/queue/room-state', (msg) => {
-      const data = safeParse(msg.body);
-      if (!data) return;
-      if (data.roomId && data.roomId !== roomId) return;
-      setRoomState(data);
-    });
+    return () => { unsubTopic(); };
+  }, [connected, reconnectCount, topicAuth, roomId, subscribe]);
 
-    const unsub6 = subscribe('/user/queue/error', (msg) => {
-      const data = safeParse(msg.body);
-      if (!data?.message) return;
-      setActionError(data.message);
-      if (data.code === 'INVALID_ACTION') {
-        setIsMyTurn(true);
-      }
-    });
-
-    send('/app/room/state', { roomId });
-
-    return () => { unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); unsub6(); };
-  }, [roomId, connected, subscribe, userId, send]);
+  // Request authoritative resume snapshot on mount and after every STOMP reconnection
+  useEffect(() => {
+    if (!connected) return;
+    send('/app/room/resume', {});
+  }, [connected, reconnectCount, roomId, send]);
 
   const handleAction = useCallback((actionType, amount) => {
     setActionError(null);
@@ -161,6 +217,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const opponents = players.filter(p => p.seatId !== userId);
   const isSettled = gameState?.phase === 'SETTLED';
   const inGame = gameState && gameState.phase !== 'WAITING';
+  const isSpectating = Boolean(inGame && !self);
   const isHost = roomState?.hostId === userId;
   const myReady = roomState?.players?.find(p => p.seatId === userId)?.ready;
   const canStart = roomState?.canStart && isHost;
@@ -230,28 +287,37 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
             <h3 className={styles.playerListTitle}>
               {t('game:playerCount', { current: roomState.players.length, max: roomState.maxPlayers })}
             </h3>
-            {roomState.players.map(p => (
-              <div key={p.seatId} className={styles.playerSlot}>
-                <span className={styles.slotName}>
-                  {p.seatId}
-                  {p.host && <span className={styles.hostBadge}>{t('common:host')}</span>}
-                  {p.ai && (
-                    <span className={`${styles.aiBadge} ${styles[`aiBadge_${p.agentType || 'simple'}`] || styles.aiBadgeSimple}`}>
-                      {getAgentLabel(p.agentType || 'simple')}
-                    </span>
+            {roomState.players.map(p => {
+              const isDisconnected = p.connected === false;
+              return (
+                <div
+                  key={p.seatId}
+                  className={`${styles.playerSlot} ${isDisconnected ? styles.playerSlotDisconnected : ''}`}
+                >
+                  <span className={styles.slotName}>
+                    {p.seatId}
+                    {p.host && <span className={styles.hostBadge}>{t('common:host')}</span>}
+                    {p.ai && (
+                      <span className={`${styles.aiBadge} ${styles[`aiBadge_${p.agentType || 'simple'}`] || styles.aiBadgeSimple}`}>
+                        {getAgentLabel(p.agentType || 'simple')}
+                      </span>
+                    )}
+                    {isDisconnected && (
+                      <span className={styles.reconnectingBadge}>{t('game:reconnectingBadge')}</span>
+                    )}
+                    {p.seatId === userId && t('game:youSuffix')}
+                  </span>
+                  <span className={`${styles.readyStatus} ${isDisconnected ? styles.notReady : (p.ready ? styles.ready : styles.notReady)}`}>
+                    {isDisconnected ? t('game:reconnectingBadge') : (p.ready ? t('common:ready') : t('common:notReady'))}
+                  </span>
+                  {isHost && p.ai && (
+                    <button className={styles.removeBotBtn} onClick={() => handleRemoveBot(p.seatId)}>
+                      {t('common:remove')}
+                    </button>
                   )}
-                  {p.seatId === userId && t('game:youSuffix')}
-                </span>
-                <span className={`${styles.readyStatus} ${p.ready ? styles.ready : styles.notReady}`}>
-                  {p.ready ? t('common:ready') : t('common:notReady')}
-                </span>
-                {isHost && p.ai && (
-                  <button className={styles.removeBotBtn} onClick={() => handleRemoveBot(p.seatId)}>
-                    {t('common:remove')}
-                  </button>
-                )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
 
           <div className={styles.waitingActions}>
@@ -305,6 +371,12 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
         </div>
       ) : (
         <div className={styles.playLayout}>
+          {isSpectating && (
+            <div className={styles.spectatorBanner} role="status">
+              {t('game:spectatingUntilNextHand')}
+            </div>
+          )}
+
           <div className={styles.tableStage}>
             <div className={styles.feltTable}>
               <div className={styles.opponentsArc}>
@@ -418,7 +490,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                 <HintPanel
                   hint={hint}
                   onRequestHint={handleRequestHint}
-                  canRequest={!isSettled}
+                  canRequest={!isSettled && !isSpectating}
                 />
               )}
             </section>

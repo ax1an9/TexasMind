@@ -5,7 +5,7 @@ import CreateRoomModal from '../components/CreateRoomModal';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import styles from './Lobby.module.css';
 
-export default function Lobby({ onJoinRoom, onOpenProfile, onOpenReplays }) {
+export default function Lobby({ notice, onDismissNotice, onJoinRoom, onOpenProfile, onOpenReplays }) {
   const { t } = useTranslation(['lobby', 'common']);
   const { send, subscribe, connected, userId, disconnect } = useWebSocket();
   const [rooms, setRooms] = useState([]);
@@ -107,6 +107,15 @@ export default function Lobby({ onJoinRoom, onOpenProfile, onOpenReplays }) {
             + {t('lobby:createRoom')}
           </button>
         </div>
+
+        {notice && (
+          <div className={styles.errorBanner} role="status" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <span>{notice}</span>
+            {onDismissNotice && (
+              <button type="button" className={styles.navBtn} onClick={onDismissNotice}>×</button>
+            )}
+          </div>
+        )}
 
         {joinError && (
           <div className={styles.errorBanner} role="alert">{joinError}</div>

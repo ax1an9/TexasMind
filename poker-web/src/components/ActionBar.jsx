@@ -1,10 +1,21 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from './ActionBar.module.css';
 
 export default function ActionBar({ gameState, actionRequired, userId, onAction, disabled }) {
   const { t } = useTranslation(['common', 'game']);
   const [draftRaise, setDraftRaise] = useState({ key: '', value: '' });
+  const [now, setNow] = useState(() => Date.now());
+
+  const timeLimitMs = actionRequired?.timeLimitMs ?? 0;
+  const receivedAt = actionRequired?.receivedAt;
+  const hasTimer = Boolean(!disabled && gameState && timeLimitMs > 0);
+
+  useEffect(() => {
+    if (!hasTimer) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(id);
+  }, [hasTimer]);
 
   if (!gameState || disabled) {
     return (
@@ -13,6 +24,15 @@ export default function ActionBar({ gameState, actionRequired, userId, onAction,
       </div>
     );
   }
+
+  const deadline = (receivedAt ?? now) + timeLimitMs;
+  const remainingMs = hasTimer ? Math.max(0, deadline - now) : 0;
+  const remainingSecs = Math.ceil(remainingMs / 1000);
+  const progressPct = hasTimer
+    ? Math.max(0, Math.min(100, (remainingMs / Math.max(1, timeLimitMs)) * 100))
+    : 0;
+  const isUrgent = hasTimer && remainingMs <= 5000;
+  const isWarning = hasTimer && !isUrgent && remainingMs <= 10000;
 
   const currentBet = gameState.currentBet || 0;
   const totalPot = gameState.pot?.totalPot || 0;
@@ -56,6 +76,20 @@ export default function ActionBar({ gameState, actionRequired, userId, onAction,
 
   return (
     <div className={styles.bar}>
+      {hasTimer && (
+        <div className={styles.timerRow}>
+          <div className={styles.timerTrack}>
+            <div
+              className={`${styles.timerFill} ${isUrgent ? styles.timerUrgent : (isWarning ? styles.timerWarning : '')}`}
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <span className={`${styles.timerText} ${isUrgent ? styles.timerTextUrgent : ''}`}>
+            {t('game:turnTimeRemaining', { sec: remainingSecs })}
+          </span>
+        </div>
+      )}
+
       <div className={styles.actionsRow}>
         <button className={`${styles.btn} ${styles.fold}`} onClick={() => onAction('FOLD', 0)}>
           {t('common:fold')}

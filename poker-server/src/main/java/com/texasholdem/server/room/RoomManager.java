@@ -2,7 +2,9 @@ package com.texasholdem.server.room;
 
 import com.texasholdem.ai.AgentRegistry;
 import com.texasholdem.common.protocol.RoomInfo;
+import com.texasholdem.common.protocol.RoomListMessage;
 import com.texasholdem.core.model.GameConfig;
+import com.texasholdem.server.config.RoomTimeoutConfig;
 import com.texasholdem.server.metrics.PokerMetrics;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
@@ -31,6 +33,7 @@ public class RoomManager {
     private final ExecutorService ioExecutor;
     private final ScheduledExecutorService turnScheduler;
     private final PokerMetrics metrics;
+    private final RoomTimeoutConfig timeoutConfig;
 
     public RoomManager(BroadcastService broadcastService, ReplayRecorder replayRecorder,
                        PlayerStatsService statsService,
@@ -39,7 +42,18 @@ public class RoomManager {
                        @Qualifier("ioExecutor") ExecutorService ioExecutor,
                        @Qualifier("turnScheduler") ScheduledExecutorService turnScheduler) {
         this(broadcastService, replayRecorder, statsService, agentRegistry,
-                aiExecutor, ioExecutor, turnScheduler, PokerMetrics.noop());
+                aiExecutor, ioExecutor, turnScheduler, PokerMetrics.noop(), RoomTimeoutConfig.defaults());
+    }
+
+    public RoomManager(BroadcastService broadcastService, ReplayRecorder replayRecorder,
+                       PlayerStatsService statsService,
+                       AgentRegistry agentRegistry,
+                       @Qualifier("aiExecutor") ExecutorService aiExecutor,
+                       @Qualifier("ioExecutor") ExecutorService ioExecutor,
+                       @Qualifier("turnScheduler") ScheduledExecutorService turnScheduler,
+                       PokerMetrics metrics) {
+        this(broadcastService, replayRecorder, statsService, agentRegistry,
+                aiExecutor, ioExecutor, turnScheduler, metrics, RoomTimeoutConfig.defaults());
     }
 
     @Autowired
@@ -49,7 +63,8 @@ public class RoomManager {
                        @Qualifier("aiExecutor") ExecutorService aiExecutor,
                        @Qualifier("ioExecutor") ExecutorService ioExecutor,
                        @Qualifier("turnScheduler") ScheduledExecutorService turnScheduler,
-                       PokerMetrics metrics) {
+                       PokerMetrics metrics,
+                       RoomTimeoutConfig timeoutConfig) {
         this.broadcastService = broadcastService;
         this.replayRecorder = replayRecorder;
         this.statsService = statsService;
@@ -58,6 +73,7 @@ public class RoomManager {
         this.ioExecutor = ioExecutor;
         this.turnScheduler = turnScheduler;
         this.metrics = metrics != null ? metrics : PokerMetrics.noop();
+        this.timeoutConfig = timeoutConfig != null ? timeoutConfig : RoomTimeoutConfig.defaults();
     }
 
     public GameRoom createRoom(String name, int maxPlayers, int smallBlind, int bigBlind, int startingChips) {
@@ -65,7 +81,11 @@ public class RoomManager {
         GameConfig config = new GameConfig(smallBlind, bigBlind, maxPlayers, startingChips);
         GameRoom room = new GameRoom(roomId, name, config, broadcastService, replayRecorder,
                 statsService, agentRegistry, aiExecutor, ioExecutor, turnScheduler,
-                this::removeRoom, metrics);
+                this::removeRoom, metrics, timeoutConfig,
+                expiredUserId -> {
+                    unregisterUserRoom(expiredUserId, roomId);
+                    broadcastService.sendToLobby(new RoomListMessage(listRooms()));
+                });
         rooms.put(roomId, room);
         return room;
     }

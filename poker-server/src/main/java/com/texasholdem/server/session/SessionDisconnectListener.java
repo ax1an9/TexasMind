@@ -1,6 +1,5 @@
 package com.texasholdem.server.session;
 
-import com.texasholdem.common.protocol.RoomListMessage;
 import com.texasholdem.server.room.GameRoom;
 import com.texasholdem.server.room.RoomManager;
 import com.texasholdem.server.service.BroadcastService;
@@ -34,17 +33,20 @@ public class SessionDisconnectListener {
             return;
         }
         String userId = user.getName();
-        authService.markOffline(userId);
+        String sessionId = event.getSessionId();
+        if (!authService.markOfflineIfCurrent(userId, sessionId)) {
+            log.debug("Ignoring stale disconnect event for user {} (session={})", userId, sessionId);
+            return;
+        }
         String roomId = roomManager.getUserRoomId(userId);
         if (roomId == null) {
             return;
         }
         GameRoom room = roomManager.getRoom(roomId);
-        roomManager.unregisterUserRoom(userId, roomId);
         if (room != null) {
-            log.info("User {} disconnected; removing from room {}", userId, roomId);
-            room.removePlayer(userId);
-            broadcastService.sendToLobby(new RoomListMessage(roomManager.listRooms()));
+            log.info("User {} disconnected (session={}); entering disconnect grace period in room {}",
+                    userId, sessionId, roomId);
+            room.markDisconnected(userId);
         }
     }
 }

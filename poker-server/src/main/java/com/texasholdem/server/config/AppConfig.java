@@ -54,10 +54,24 @@ public class AppConfig {
     @Value("${poker.virtual-threads.io-max-concurrency:64}")
     private int virtualThreadIoMaxConcurrency = 64;
 
+    @Value("${poker.room.disconnect-grace-ms:120000}")
+    private long disconnectGraceMs = RoomTimeoutConfig.DEFAULT_DISCONNECT_GRACE_MS;
+
+    @Value("${poker.room.human-turn-timeout-ms:30000}")
+    private long humanTurnTimeoutMs = RoomTimeoutConfig.DEFAULT_HUMAN_TURN_TIMEOUT_MS;
+
+    @Value("${poker.room.disconnected-turn-timeout-ms:10000}")
+    private long disconnectedTurnTimeoutMs = RoomTimeoutConfig.DEFAULT_DISCONNECTED_TURN_TIMEOUT_MS;
+
     private ManagedChannel grpcChannel;
     private ExecutorService aiExecutor;
     private ExecutorService ioExecutor;
     private ScheduledExecutorService turnScheduler;
+
+    @Bean
+    public RoomTimeoutConfig roomTimeoutConfig() {
+        return new RoomTimeoutConfig(disconnectGraceMs, humanTurnTimeoutMs, disconnectedTurnTimeoutMs);
+    }
 
     @Bean
     public BuiltinAgent simpleAgent() {

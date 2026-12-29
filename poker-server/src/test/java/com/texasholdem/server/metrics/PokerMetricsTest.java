@@ -32,6 +32,9 @@ class PokerMetricsTest {
         metrics.recordHandStarted();
         metrics.recordHandSettled();
         metrics.recordTurnTimeout();
+        metrics.recordPlayerDisconnected();
+        metrics.recordPlayerReconnected();
+        metrics.recordPlayerDisconnectExpired();
         metrics.recordAiDecision("mccfr", false, TimeUnit.MILLISECONDS.toNanos(15));
         metrics.recordAiDecision("react", true, TimeUnit.MILLISECONDS.toNanos(120));
         metrics.recordSettlementIo(true, TimeUnit.MILLISECONDS.toNanos(8));
@@ -39,6 +42,9 @@ class PokerMetricsTest {
         Counter started = registry.find("texasholdem.hands.started").counter();
         Counter settled = registry.find("texasholdem.hands.settled").counter();
         Counter timeouts = registry.find("texasholdem.turns.timeout").counter();
+        Counter disconnected = registry.find("texasholdem.players.disconnected").counter();
+        Counter reconnected = registry.find("texasholdem.players.reconnected").counter();
+        Counter disconnectExpired = registry.find("texasholdem.players.disconnect_expired").counter();
         Timer mccfrTimer = registry.find("texasholdem.ai.decision.duration")
                 .tag("agent", "mccfr").tag("fallback", "false").timer();
         Timer fallbackTimer = registry.find("texasholdem.ai.decision.duration")
@@ -49,6 +55,9 @@ class PokerMetricsTest {
         assertNotNull(started);
         assertNotNull(settled);
         assertNotNull(timeouts);
+        assertNotNull(disconnected);
+        assertNotNull(reconnected);
+        assertNotNull(disconnectExpired);
         assertNotNull(mccfrTimer);
         assertNotNull(fallbackTimer);
         assertNotNull(ioTimer);
@@ -56,6 +65,9 @@ class PokerMetricsTest {
         assertEquals(2.0, started.count());
         assertEquals(1.0, settled.count());
         assertEquals(1.0, timeouts.count());
+        assertEquals(1.0, disconnected.count());
+        assertEquals(1.0, reconnected.count());
+        assertEquals(1.0, disconnectExpired.count());
         assertEquals(1L, mccfrTimer.count());
         assertEquals(1L, fallbackTimer.count());
         assertEquals(1L, ioTimer.count());

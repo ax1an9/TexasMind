@@ -44,5 +44,12 @@
   "grade_BEST": "Best",
   "grade_GOOD": "Good",
   "grade_INACCURACY": "Inaccuracy",
-  "grade_MISTAKE": "Mistake"
+  "grade_MISTAKE": "Mistake",
+  "reconnectingBanner": "Connection lost. Reconnecting...",
+  "connectingBanner": "Connecting to table...",
+  "sessionReplacedTitle": "Signed In Elsewhere",
+  "sessionReplacedDesc": "This session has been taken over by another browser tab or device. Auto-reconnect has been paused.",
+  "backToLogin": "Back to Login",
+  "resumeExpiredNotice": "You were disconnected for over 120 seconds and left the room.",
+  "resumeClosedNotice": "The previous room is no longer available."
 }

@@ -20,7 +20,9 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
     @JsonSubTypes.Type(value = SessionSummaryMessage.class, name = "SESSION_SUMMARY"),
     @JsonSubTypes.Type(value = ErrorMessage.class, name = "ERROR"),
     @JsonSubTypes.Type(value = PlayerStatsMessage.class, name = "PLAYER_STATS"),
-    @JsonSubTypes.Type(value = PlayerStyleMessage.class, name = "PLAYER_STYLE")
+    @JsonSubTypes.Type(value = PlayerStyleMessage.class, name = "PLAYER_STYLE"),
+    @JsonSubTypes.Type(value = RoomResumeMessage.class, name = "ROOM_RESUME"),
+    @JsonSubTypes.Type(value = SessionReplacedMessage.class, name = "SESSION_REPLACED")
 })
 public abstract class ServerMessage {
     private String type;

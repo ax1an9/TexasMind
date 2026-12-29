@@ -13,6 +13,7 @@ public class PlayerView {
     private String handRank; // e.g. "FULL_HOUSE", shown at showdown
     private String handRankDisplay; // e.g. "Full House", human-readable
     private String agentType; // "simple", "react", or null for humans
+    private boolean disconnected;
 
     public PlayerView() {}
 
@@ -36,4 +37,6 @@ public class PlayerView {
     public void setHandRankDisplay(String handRankDisplay) { this.handRankDisplay = handRankDisplay; }
     public String getAgentType() { return agentType; }
     public void setAgentType(String agentType) { this.agentType = agentType; }
+    public boolean isDisconnected() { return disconnected; }
+    public void setDisconnected(boolean disconnected) { this.disconnected = disconnected; }
 }

@@ -5,6 +5,8 @@ import SockJS from 'sockjs-client/dist/sockjs';
 const WebSocketContext = createContext(null);
 const WS_ENDPOINT = import.meta.env.VITE_WS_URL || '/ws/poker';
 const AUTH_STORAGE_KEY = 'poker-auth';
+const HEARTBEAT_MS = 5000;
+const RECONNECT_DELAY_MS = 2000;
 
 function loadStoredAuth() {
   try {
@@ -25,39 +27,99 @@ function saveStoredAuth(auth) {
 
 export function WebSocketProvider({ children }) {
   const clientRef = useRef(null);
-  const [connected, setConnected] = useState(false);
+  const [connectionState, setConnectionState] = useState('DISCONNECTED');
   const [userId, setUserId] = useState(null);
   const [token, setToken] = useState(null);
   const [authError, setAuthError] = useState(null);
-  const [connecting, setConnecting] = useState(false);
+  const [activeRoom, setActiveRoom] = useState(null);
+  const [reconnectCount, setReconnectCount] = useState(0);
+  const [sessionReplaced, setSessionReplaced] = useState(false);
+  const [sessionReplacedReason, setSessionReplacedReason] = useState(null);
+
   // Map<number, { destination: string, callback: Function, stompSub: object | null }>
   const subscriptionsRef = useRef(new Map());
   const nextSubIdRef = useRef(1);
+  const hasConnectedOnceRef = useRef(false);
+  const manualDisconnectRef = useRef(false);
+  const sessionReplacedRef = useRef(false);
+  const isOfflineRef = useRef(false);
+  const userIdRef = useRef(null);
+
+  const connected = connectionState === 'CONNECTED';
+  const connecting = connectionState === 'CONNECTING';
+
+  const clearActiveRoom = useCallback(() => {
+    setActiveRoom(null);
+  }, []);
 
   const openStomp = useCallback((uid, authToken) => {
     if (clientRef.current?.active) return;
 
+    manualDisconnectRef.current = false;
+    sessionReplacedRef.current = false;
+    userIdRef.current = uid;
+    setSessionReplaced(false);
+    setSessionReplacedReason(null);
+    setConnectionState(hasConnectedOnceRef.current ? 'RECONNECTING' : 'CONNECTING');
+
     const client = new Client({
       webSocketFactory: () => new SockJS(WS_ENDPOINT),
       connectHeaders: { token: authToken },
+      heartbeatIncoming: HEARTBEAT_MS,
+      heartbeatOutgoing: HEARTBEAT_MS,
+      reconnectDelay: RECONNECT_DELAY_MS,
       onConnect: () => {
-        setConnected(true);
-        setConnecting(false);
-        setUserId(uid);
-        setToken(authToken);
-        setAuthError(null);
+        hasConnectedOnceRef.current = true;
+        isOfflineRef.current = false;
+
+        // Subscribe to session-replaced notifications before user subscriptions
+        client.subscribe('/user/queue/session-replaced', (msg) => {
+          let reason = '';
+          try {
+            const parsed = JSON.parse(msg.body);
+            reason = parsed?.reason || '';
+          } catch { /* ignore malformed payload */ }
+          sessionReplacedRef.current = true;
+          setSessionReplaced(true);
+          setSessionReplacedReason(reason);
+          setConnectionState('DISCONNECTED');
+          if (clientRef.current === client) {
+            clientRef.current = null;
+          }
+          client.deactivate();
+        });
+
+        // Re-attach ALL active subscriptions BEFORE incrementing reconnectCount
         subscriptionsRef.current.forEach((entry) => {
           if (entry.stompSub) {
             try { entry.stompSub.unsubscribe(); } catch { /* ignore stale sub */ }
           }
           entry.stompSub = client.subscribe(entry.destination, entry.callback);
         });
+
+        setConnectionState('CONNECTED');
+        setUserId(uid);
+        setToken(authToken);
+        setAuthError(null);
+        setReconnectCount((c) => c + 1);
       },
       onDisconnect: () => {
-        setConnected(false);
+        if (manualDisconnectRef.current || sessionReplacedRef.current) {
+          setConnectionState('DISCONNECTED');
+        } else if (hasConnectedOnceRef.current || userIdRef.current) {
+          setConnectionState('RECONNECTING');
+        } else {
+          setConnectionState('DISCONNECTED');
+        }
       },
       onWebSocketClose: () => {
-        setConnected(false);
+        if (manualDisconnectRef.current || sessionReplacedRef.current) {
+          setConnectionState('DISCONNECTED');
+        } else if (hasConnectedOnceRef.current || userIdRef.current) {
+          setConnectionState('RECONNECTING');
+        } else {
+          setConnectionState('DISCONNECTED');
+        }
       },
       onStompError: (frame) => {
         console.error('STOMP error:', frame.headers['message']);
@@ -65,9 +127,14 @@ export function WebSocketProvider({ children }) {
         if (clientRef.current === client) {
           clientRef.current = null;
         }
-        setConnected(false);
-        setConnecting(false);
+        setConnectionState('DISCONNECTED');
         setAuthError(frame.headers['message'] || 'WebSocket authentication failed');
+        if (!hasConnectedOnceRef.current) {
+          userIdRef.current = null;
+          setUserId(null);
+          setToken(null);
+          saveStoredAuth(null);
+        }
       },
     });
 
@@ -78,7 +145,10 @@ export function WebSocketProvider({ children }) {
   const connect = useCallback(async (uid) => {
     if (clientRef.current?.active) return;
     setAuthError(null);
-    setConnecting(true);
+    setSessionReplaced(false);
+    setSessionReplacedReason(null);
+    hasConnectedOnceRef.current = false;
+    setConnectionState('CONNECTING');
     try {
       const stored = loadStoredAuth();
       const headers = { 'Content-Type': 'application/json' };
@@ -92,19 +162,24 @@ export function WebSocketProvider({ children }) {
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data.token) {
-        setConnecting(false);
+        setConnectionState('DISCONNECTED');
         setAuthError(data.error || `Login failed (${resp.status})`);
         return;
       }
       saveStoredAuth({ userId: data.userId, token: data.token });
+      setUserId(data.userId);
+      setToken(data.token);
       openStomp(data.userId, data.token);
     } catch {
-      setConnecting(false);
+      setConnectionState('DISCONNECTED');
       setAuthError('Cannot reach authentication server');
     }
   }, [openStomp]);
 
   const disconnect = useCallback(() => {
+    manualDisconnectRef.current = true;
+    hasConnectedOnceRef.current = false;
+    userIdRef.current = null;
     const activeToken = token || loadStoredAuth()?.token;
     if (activeToken) {
       fetch('/api/auth/logout', {
@@ -123,13 +198,34 @@ export function WebSocketProvider({ children }) {
       clientRef.current.deactivate();
       clientRef.current = null;
     }
-    setConnected(false);
-    setConnecting(false);
+    setConnectionState('DISCONNECTED');
     setUserId(null);
     setToken(null);
+    setActiveRoom(null);
+    setSessionReplaced(false);
+    setSessionReplacedReason(null);
   }, [token]);
 
-  // Auto-restore valid session on page refresh
+  const resetAfterSessionReplaced = useCallback(() => {
+    manualDisconnectRef.current = true;
+    hasConnectedOnceRef.current = false;
+    sessionReplacedRef.current = false;
+    userIdRef.current = null;
+    // Do NOT call /api/auth/logout here because the new tab is actively using the same token!
+    if (clientRef.current) {
+      clientRef.current.deactivate();
+      clientRef.current = null;
+    }
+    subscriptionsRef.current.clear();
+    setConnectionState('DISCONNECTED');
+    setUserId(null);
+    setToken(null);
+    setActiveRoom(null);
+    setSessionReplaced(false);
+    setSessionReplacedReason(null);
+  }, []);
+
+  // Auto-restore valid session (and active room if seated) on page refresh
   useEffect(() => {
     const stored = loadStoredAuth();
     if (!stored?.token) return;
@@ -141,6 +237,15 @@ export function WebSocketProvider({ children }) {
       .then((data) => {
         if (cancelled) return;
         if (data?.userId) {
+          userIdRef.current = data.userId;
+          setUserId(data.userId);
+          setToken(stored.token);
+          if (data.activeRoomId) {
+            setActiveRoom({
+              roomId: data.activeRoomId,
+              roomName: data.activeRoomName || data.activeRoomId,
+            });
+          }
           openStomp(data.userId, stored.token);
         } else {
           saveStoredAuth(null);
@@ -149,6 +254,32 @@ export function WebSocketProvider({ children }) {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [openStomp]);
+
+  // Browser offline / online listeners for instant banner and accelerated reconnect
+  useEffect(() => {
+    const handleOffline = () => {
+      if (clientRef.current?.active && !sessionReplacedRef.current && !manualDisconnectRef.current) {
+        isOfflineRef.current = true;
+        setConnectionState('RECONNECTING');
+      }
+    };
+    const handleOnline = () => {
+      if (isOfflineRef.current && !sessionReplacedRef.current && !manualDisconnectRef.current) {
+        isOfflineRef.current = false;
+        if (clientRef.current?.active) {
+          try {
+            clientRef.current.forceDisconnect();
+          } catch { /* ignore */ }
+        }
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
 
   const subscribe = useCallback((destination, callback) => {
     const id = nextSubIdRef.current++;
@@ -191,7 +322,24 @@ export function WebSocketProvider({ children }) {
 
   return (
     <WebSocketContext.Provider
-      value={{ connected, connecting, userId, token, authError, connect, disconnect, subscribe, send }}
+      value={{
+        connected,
+        connecting,
+        connectionState,
+        userId,
+        token,
+        authError,
+        activeRoom,
+        clearActiveRoom,
+        reconnectCount,
+        sessionReplaced,
+        sessionReplacedReason,
+        resetAfterSessionReplaced,
+        connect,
+        disconnect,
+        subscribe,
+        send,
+      }}
     >
       {children}
     </WebSocketContext.Provider>

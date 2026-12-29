@@ -44,6 +44,7 @@ public class RoomStateMessage extends ServerMessage {
         private boolean ai;
         private boolean host;
         private String agentType; // "simple", "react", or null
+        private boolean connected = true;
 
         public PlayerSlot() {}
 
@@ -69,5 +70,7 @@ public class RoomStateMessage extends ServerMessage {
         public void setHost(boolean host) { this.host = host; }
         public String getAgentType() { return agentType; }
         public void setAgentType(String agentType) { this.agentType = agentType; }
+        public boolean isConnected() { return connected; }
+        public void setConnected(boolean connected) { this.connected = connected; }
     }
 }

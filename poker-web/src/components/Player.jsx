@@ -5,7 +5,7 @@ import { getAgentLabel } from '../utils/agentLabels';
 import styles from './Player.module.css';
 
 export default function Player({ player, isCurrentPlayer, isSelf }) {
-  const { t } = useTranslation(['common']);
+  const { t } = useTranslation(['common', 'game']);
 
   if (!player) return null;
 
@@ -20,7 +20,7 @@ export default function Player({ player, isCurrentPlayer, isSelf }) {
 
   return (
     <div
-      className={`${styles.pod} ${isCurrentPlayer ? styles.active : ''} ${player.folded ? styles.folded : ''}`}
+      className={`${styles.pod} ${isCurrentPlayer ? styles.active : ''} ${player.folded ? styles.folded : ''} ${player.disconnected ? styles.disconnected : ''}`}
     >
       <div className={styles.cardsBehind}>
         {cards.map((c, idx) => (
@@ -37,6 +37,9 @@ export default function Player({ player, isCurrentPlayer, isSelf }) {
       <div className={styles.body}>
         <div className={styles.topRow}>
           <span className={styles.name}>{player.seatId}</span>
+          {player.disconnected && (
+            <span className={styles.badgeDisconnected}>{t('game:reconnectingBadge')}</span>
+          )}
           {player.agentType && (
             <span className={player.agentType === 'react' ? styles.badgeReact : styles.badgeSimple}>
               {getAgentLabel(player.agentType)}

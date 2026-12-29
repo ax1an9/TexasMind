@@ -24,5 +24,8 @@
   "waitingHostAction": "Waiting for host to start next round",
   "hostStartHint": "Click \"Start Next Round\"",
   "startNext": "Start Next Round",
-  "waitingPlayers": "Waiting for other players..."
+  "waitingPlayers": "Waiting for other players...",
+  "reconnectingBadge": "Reconnecting...",
+  "spectatingUntilNextHand": "Reconnected — watching current hand, you will automatically join the next hand.",
+  "turnTimeRemaining": "{{sec}}s"
 }

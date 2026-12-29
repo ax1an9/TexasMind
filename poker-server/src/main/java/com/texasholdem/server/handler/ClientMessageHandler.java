@@ -6,6 +6,7 @@ import com.texasholdem.core.model.*;
 import com.texasholdem.server.replay.HandAnalysisService;
 import com.texasholdem.server.room.GameRoom;
 import com.texasholdem.server.room.RoomManager;
+import com.texasholdem.server.room.RoomStatus;
 import com.texasholdem.server.service.BroadcastService;
 import com.texasholdem.server.session.PlayerConnection;
 import com.texasholdem.server.stats.PlayerProfile;
@@ -96,6 +97,28 @@ public class ClientMessageHandler {
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null || !room.getPlayerIds().contains(userId)) return;
         room.sendRoomStateToUser(userId);
+    }
+
+    @MessageMapping("/room/resume")
+    public void resumeRoom(Principal principal) {
+        String userId = principal.getName();
+        String roomId = roomManager.getUserRoomId(userId);
+        if (roomId == null) {
+            broadcastService.sendToUser(userId, "/queue/room-resume",
+                    new RoomResumeMessage(false, null, null, "NOT_IN_ROOM"));
+            return;
+        }
+        GameRoom room = roomManager.getRoom(roomId);
+        if (room == null || room.getStatus() == RoomStatus.CLOSED) {
+            roomManager.unregisterUserRoom(userId, roomId);
+            broadcastService.sendToUser(userId, "/queue/room-resume",
+                    new RoomResumeMessage(false, roomId, null, "GRACE_EXPIRED_OR_CLOSED"));
+            return;
+        }
+        boolean resumed = room.reconnectPlayer(userId);
+        if (!resumed) {
+            roomManager.unregisterUserRoom(userId, roomId);
+        }
     }
 
     @MessageMapping("/room/join")

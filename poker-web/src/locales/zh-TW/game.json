@@ -24,5 +24,8 @@
   "waitingHostAction": "等待房主開始下一局",
   "hostStartHint": "點擊\"開始下一局\"",
   "startNext": "開始下一局",
-  "waitingPlayers": "等待其他玩家..."
+  "waitingPlayers": "等待其他玩家...",
+  "reconnectingBadge": "斷線重連中...",
+  "spectatingUntilNextHand": "已重連，目前正在觀戰本手牌，下一手將自動入局。",
+  "turnTimeRemaining": "{{sec}}秒"
 }

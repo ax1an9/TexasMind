@@ -120,3 +120,46 @@
   color: var(--gold);
   background: var(--gold-soft);
 }
+
+.timerRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.timerTrack {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.timerFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--emerald), #34d399);
+  transition: width 0.1s linear;
+}
+
+.timerWarning {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.timerUrgent {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.timerText {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.timerTextUrgent {
+  color: #f87171;
+}
