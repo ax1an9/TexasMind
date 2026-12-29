@@ -10,8 +10,6 @@ import time
 from typing import Any
 
 from ..config.schema import AgentConfig
-from ..error_handling.handler import ErrorHandler
-from ..memory.manager import MemoryManager
 from ..models import ActionResponse, ActionType, DecisionRequest, HintResult, LegalAction
 from ..tools.hand_evaluation import HandEvaluationTool
 from ..tools.history_analysis import HistoryAnalysisTool
@@ -35,10 +33,8 @@ class PokerReactAgent:
     def __post_init__(self) -> None:
         self.llm = self._create_llm()
         self.tools = self._load_tools()
-        self.memory = self._create_memory()
         self.prompt_builder = PromptBuilder(self.config)
         self.output_parser = LegalActionParser()
-        self.error_handler = ErrorHandler()
         self.agent_executor = self._create_executor()
 
     async def decide(self, decision_request: DecisionRequest) -> ActionResponse:
@@ -54,7 +50,6 @@ class PokerReactAgent:
         prompt = self.prompt_builder.build_player_prompt(
             game_state=decision_request.game_state,
             legal_actions=decision_request.legal_actions,
-            memory_context="",
         )
         result = await self._execute(prompt, decision_request)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -77,7 +72,6 @@ class PokerReactAgent:
         prompt = self.prompt_builder.build_advisor_prompt(
             game_state=decision_request.game_state,
             legal_actions=decision_request.legal_actions,
-            memory_context="",
         )
         result = await self._execute(prompt, decision_request)
         action = self.output_parser.parse(result["output"], decision_request.legal_actions)
@@ -154,9 +148,6 @@ class PokerReactAgent:
         registry.register(OpponentModelingTool())
         registry.register(HistoryAnalysisTool())
         return registry.get_enabled_tools(self.config)
-
-    def _create_memory(self) -> MemoryManager:
-        return MemoryManager(self.config.memory)
 
     def _create_executor(self) -> Any:
         if self.llm is None:

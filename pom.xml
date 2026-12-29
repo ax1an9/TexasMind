@@ -11,7 +11,6 @@
     <modules>
         <module>poker-core</module>
         <module>poker-ai</module>
-        <module>poker-app</module>
         <module>poker-common</module>
         <module>poker-server</module>
     </modules>

@@ -24,9 +24,8 @@ public class AuthController {
             @RequestBody Map<String, String> body,
             @RequestHeader(value = "Authorization", required = false) String authHeader) {
         String nickname = body != null ? body.get("nickname") : null;
-        String existingToken = extractBearer(authHeader);
         try {
-            AuthService.AuthSession session = authService.login(nickname, existingToken);
+            AuthService.AuthSession session = authService.login(nickname, authHeader);
             Map<String, String> resp = new HashMap<>();
             resp.put("userId", session.getUserId());
             resp.put("token", session.getToken());
@@ -56,14 +55,5 @@ public class AuthController {
             @RequestHeader(value = "Authorization", required = false) String authHeader) {
         authService.logout(authHeader);
         return ResponseEntity.ok(Collections.singletonMap("status", "logged_out"));
-    }
-
-    private String extractBearer(String header) {
-        if (header == null) return null;
-        String trimmed = header.trim();
-        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return trimmed.substring(7).trim();
-        }
-        return trimmed;
     }
 }

@@ -12,8 +12,6 @@ services:
       dockerfile: poker-agent/Dockerfile
     ports:
       - "9090:9090"
-    volumes:
-      - agent-data:/app/data
     environment:
       - LLM_PROVIDER=${LLM_PROVIDER:-openai}
       - LLM_MODEL=${LLM_MODEL:-gpt-4o-mini}
@@ -46,6 +44,5 @@ services:
       - backend
 
 volumes:
-  agent-data:
   mongo-data:
   replay-data:

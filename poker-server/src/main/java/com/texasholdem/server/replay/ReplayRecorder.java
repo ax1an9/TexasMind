@@ -24,11 +24,6 @@ public class ReplayRecorder {
     }
 
     public void onHandStarted(String sessionId, String roomId, int handNumber,
-                              GameState state, Map<String, PlayerConnection> connections) {
-        onHandStarted(sessionId, roomId, handNumber, state, connections, Collections.emptyMap(), 0, state.getBigBlind());
-    }
-
-    public void onHandStarted(String sessionId, String roomId, int handNumber,
                               GameState state, Map<String, PlayerConnection> connections,
                               Map<String, Integer> startingChips, int smallBlind, int bigBlind) {
         sessions.computeIfAbsent(sessionId, id -> {
@@ -86,10 +81,6 @@ public class ReplayRecorder {
         synchronized (session) {
             session.getHands().add(hand);
         }
-    }
-
-    public void onActionTaken(String sessionId, int handNumber, Action action, GamePhase fallbackPhase) {
-        onActionTaken(sessionId, handNumber, action, fallbackPhase, null);
     }
 
     public void onActionTaken(String sessionId, int handNumber, Action action, GamePhase fallbackPhase,

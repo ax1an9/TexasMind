@@ -5,7 +5,6 @@ COPY poker-server/settings.xml /root/.m2/settings.xml
 COPY pom.xml ./
 COPY poker-core/pom.xml poker-core/
 COPY poker-ai/pom.xml poker-ai/
-COPY poker-app/pom.xml poker-app/
 COPY poker-common/pom.xml poker-common/
 COPY poker-server/pom.xml poker-server/
 # cache dependencies

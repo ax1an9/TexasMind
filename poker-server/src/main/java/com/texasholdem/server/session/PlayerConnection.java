@@ -1,24 +1,16 @@
 package com.texasholdem.server.session;
 
-public class PlayerConnection {
-    private final String userId;
-    private final String seatId;
-    private final boolean aiAgent;
-    private final String agentType; // "simple", "react", or null for humans
-
+public record PlayerConnection(String userId, boolean aiAgent, String agentType) {
     public PlayerConnection(String userId, String seatId, boolean aiAgent) {
-        this(userId, seatId, aiAgent, null);
+        this(userId, aiAgent, null);
     }
 
     public PlayerConnection(String userId, String seatId, boolean aiAgent, String agentType) {
-        this.userId = userId;
-        this.seatId = seatId;
-        this.aiAgent = aiAgent;
-        this.agentType = agentType;
+        this(userId, aiAgent, agentType);
     }
 
     public String getUserId() { return userId; }
-    public String getSeatId() { return seatId; }
+    public String getSeatId() { return userId; }
     public boolean isAiAgent() { return aiAgent; }
     public String getAgentType() { return agentType; }
 }

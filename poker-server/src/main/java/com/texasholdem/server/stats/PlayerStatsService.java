@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
-import java.util.Collections;
 import java.util.Map;
 
 @Slf4j
@@ -16,11 +15,6 @@ public class PlayerStatsService {
 
     public PlayerStatsService(PlayerProfileRepository repository) {
         this.repository = repository;
-    }
-
-    public void processHand(String sessionId, int handNumber, GameState state,
-                            Map<String, PlayerConnection> connections) {
-        processHand(sessionId, handNumber, state, connections, Collections.emptyMap());
     }
 
     public void processHand(String sessionId, int handNumber, GameState state,
@@ -97,13 +91,9 @@ public class PlayerStatsService {
         }
 
         if (trackRingBuffer && window.getWindowSize() > 0) {
-            window.getHandIds().add(handId);
             window.getRecords().add(PlayerProfile.HandStatRecord.from(handId, update));
             while (window.getRecords().size() > window.getWindowSize()) {
                 PlayerProfile.HandStatRecord evicted = window.getRecords().remove(0);
-                if (!window.getHandIds().isEmpty()) {
-                    window.getHandIds().remove(0);
-                }
                 subtractRecord(window, evicted);
             }
         }

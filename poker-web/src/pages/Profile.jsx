@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePlayerStats } from '../hooks/usePlayerStats';
-import { classifyPlayerStyle, formatPercent } from '../utils/playerStyle';
+import { formatPlayerStyle, formatPercent } from '../utils/playerStyle';
 import styles from './Profile.module.css';
 
 export default function Profile({ playerId, onBack }) {
   const { t } = useTranslation(['profile', 'common']);
   const [selectedWindow, setSelectedWindow] = useState('allTime');
-  const { stats, style } = usePlayerStats(playerId, selectedWindow);
+  const { stats, style } = usePlayerStats(playerId, selectedWindow, true);
 
   const timeLabels = {
     allTime: t('profile:timeAll'),
@@ -32,7 +32,7 @@ export default function Profile({ playerId, onBack }) {
 
   const pub = stats.publicStats || {};
   const priv = stats.privateStats || {};
-  const styleInfo = style ? classifyPlayerStyle(pub.vpip || 0, pub.pfr || 0) : null;
+  const styleInfo = formatPlayerStyle(style);
 
   const handsForWindow = selectedWindow === 'recent'
     ? (stats.recentHands ?? 0)

@@ -1,5 +1,6 @@
 package com.texasholdem.ai;
 
+import com.texasholdem.ai.algo.PreflopHandChart;
 import com.texasholdem.core.eval.HandEvaluator;
 import com.texasholdem.core.eval.HandValue;
 import com.texasholdem.core.model.Card;
@@ -51,31 +52,23 @@ public final class HandStrengthEstimator {
         int low = Math.min(first, second);
         int gap = high - low;
 
+        double score = PreflopHandChart.evaluateHoleCards(self.getHoleCards());
         List<HintResult.StrengthFactor> factors = new ArrayList<HintResult.StrengthFactor>();
-        double base = 0.12d + (high - 2) / 12.0d * 0.2d;
-        factors.add(new HintResult.StrengthFactor("base", base, "High card " + cardName(high)));
-
-        double score = base;
+        factors.add(new HintResult.StrengthFactor("base", score, "Chen preflop " + PreflopHandChart.tierLabel(self.getHoleCards())));
         if (pair) {
-            score += 0.45d;
             factors.add(new HintResult.StrengthFactor("pair", 0.45d, "Pocket pair " + cardName(first)));
         }
         if (suited) {
-            score += 0.05d;
             factors.add(new HintResult.StrengthFactor("suited", 0.05d, "Suited hole cards"));
         }
         if (gap == 1) {
-            score += 0.08d;
             factors.add(new HintResult.StrengthFactor("connector", 0.08d, cardName(high) + cardName(low) + " connected"));
         } else if (gap == 2) {
-            score += 0.04d;
             factors.add(new HintResult.StrengthFactor("one_gapper", 0.04d, cardName(high) + cardName(low) + " one-gapper"));
         }
         if (high >= 11) {
-            score += 0.08d;
             factors.add(new HintResult.StrengthFactor("broadway", 0.08d, "High card " + cardName(high) + " (J+)"));
         }
-        score = Math.max(0.0d, Math.min(1.0d, score));
 
         return new Estimate(score, factors, "PRE_FLOP");
     }

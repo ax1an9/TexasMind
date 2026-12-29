@@ -21,10 +21,6 @@ public class StatsCalculator {
         private boolean foldedToCbet = false;
     }
 
-    public static HandStatsUpdate analyzeHand(GameState state, String playerId) {
-        return analyzeHand(state, playerId, 0);
-    }
-
     public static HandStatsUpdate analyzeHand(GameState state, String playerId, int chipDelta) {
         HandStatsUpdate update = new HandStatsUpdate();
         List<Action> actions = state.getActionHistory();

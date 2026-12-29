@@ -33,10 +33,11 @@ public class AuthService {
         }
 
         // Reuse existing valid session for the same user (e.g., page refresh)
-        if (existingToken != null && !existingToken.trim().isEmpty()) {
-            String owner = tokenToUser.get(existingToken.trim());
+        String normalizedExisting = normalizeToken(existingToken);
+        if (normalizedExisting != null) {
+            String owner = tokenToUser.get(normalizedExisting);
             if (nickname.equals(owner)) {
-                return new AuthSession(nickname, existingToken.trim());
+                return new AuthSession(nickname, normalizedExisting);
             }
         }
 
@@ -57,14 +58,22 @@ public class AuthService {
     }
 
     public Optional<String> resolveUser(String token) {
-        if (token == null || token.trim().isEmpty()) {
-            return Optional.empty();
+        String normalized = normalizeToken(token);
+        return normalized == null ? Optional.empty() : Optional.ofNullable(tokenToUser.get(normalized));
+    }
+
+    public static String normalizeToken(String raw) {
+        if (raw == null) {
+            return null;
         }
-        String normalized = token.trim();
-        if (normalized.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            normalized = normalized.substring(7).trim();
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
         }
-        return Optional.ofNullable(tokenToUser.get(normalized));
+        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            trimmed = trimmed.substring(7).trim();
+        }
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     public void markOnline(String userId) {
@@ -84,11 +93,8 @@ public class AuthService {
     }
 
     public void logout(String token) {
-        if (token == null || token.trim().isEmpty()) return;
-        String normalized = token.trim();
-        if (normalized.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            normalized = normalized.substring(7).trim();
-        }
+        String normalized = normalizeToken(token);
+        if (normalized == null) return;
         synchronized (this) {
             String userId = tokenToUser.remove(normalized);
             if (userId != null) {

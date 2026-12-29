@@ -19,8 +19,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import poker_agent.PokerAgentGrpc;
-import poker_agent.PokerAgentOuterClass;
 
 import jakarta.annotation.PreDestroy;
 import java.util.LinkedHashMap;
@@ -83,11 +81,6 @@ public class AppConfig {
                 .usePlaintext()
                 .build();
         return new GrpcAgentBridge(config, grpcChannel);
-    }
-
-    @Bean
-    public BuiltinAgent builtinAgent() {
-        return simpleAgent();
     }
 
     @Bean
@@ -175,20 +168,6 @@ public class AppConfig {
             return t;
         });
         return this.turnScheduler;
-    }
-
-    public boolean isGrpcAgentAvailable() {
-        if (grpcChannel == null)
-            return false;
-        try {
-            PokerAgentGrpc.PokerAgentBlockingStub stub = PokerAgentGrpc.newBlockingStub(grpcChannel)
-                    .withDeadlineAfter(2, TimeUnit.SECONDS);
-            PokerAgentOuterClass.PingResponse resp = stub.ping(PokerAgentOuterClass.PingRequest.newBuilder().build());
-            return resp.getSuccess();
-        } catch (Exception e) {
-            log.debug("gRPC agent health check failed: {}", e.getMessage());
-            return false;
-        }
     }
 
     @PreDestroy

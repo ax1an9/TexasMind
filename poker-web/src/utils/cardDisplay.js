@@ -30,7 +30,3 @@ export function getSuitColor(suit) {
 export function getRankDisplay(rank) {
   return RANK_DISPLAY[rank] || rank;
 }
-
-export function isRedSuit(suit) {
-  return suit === 'HEARTS' || suit === 'DIAMONDS';
-}

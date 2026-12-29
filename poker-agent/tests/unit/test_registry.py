@@ -63,7 +63,6 @@ def test_registry_shares_single_stateless_agent(config: AgentConfig) -> None:
         assert agent_2 is mock_instance
         assert mock_agent_cls.call_count == 1
         assert registry.active_count() == 2
-        mock_instance.memory.load.assert_not_called()
 
 
 def test_registry_remove_tracks_active_games_without_disk_io(config: AgentConfig) -> None:
@@ -77,7 +76,6 @@ def test_registry_remove_tracks_active_games_without_disk_io(config: AgentConfig
 
         registry.remove("game-1")
         assert registry.active_count() == 0
-        mock_instance.memory.save.assert_not_called()
 
         # Removing nonexistent game_id is a no-op
         registry.remove("does-not-exist")

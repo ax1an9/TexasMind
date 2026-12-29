@@ -52,21 +52,20 @@ public final class SimpleHoldemAgent implements BuiltinAgent {
 
     private Action decideInternal(GameState state, PlayerState self, HandStrengthEstimator.Estimate est) {
         double strength = est.getStrength();
-        int toCall = Math.max(0, state.getCurrentBet() - self.getRoundContribution());
+        LegalActionGenerator.ActionBounds bounds = LegalActionGenerator.computeBounds(state, self);
 
-        if (self.getChips() <= toCall) {
-            if (toCall > 0 && strength < 0.28d) {
+        if (bounds.chips() <= bounds.toCall()) {
+            if (bounds.toCall() > 0 && strength < 0.28d) {
                 return new FoldAction(self.getSeatId());
             }
             return new AllInAction(self.getSeatId());
         }
 
-        if (toCall == 0) {
-            if (strength >= 0.75d && self.getChips() > 0) {
-                int minBet = Math.max(1, state.getBigBlind() > 0 ? state.getBigBlind() : 4);
-                int betSize = Math.min(Math.max(minBet, state.getCurrentBet() == 0 ? minBet * 2 : state.getCurrentBet() * 2),
-                        self.getChips());
-                return state.getCurrentBet() == 0 ? new BetAction(self.getSeatId(), betSize)
+        if (bounds.toCall() == 0) {
+            if (strength >= 0.75d && bounds.chips() > 0) {
+                int betSize = Math.min(Math.max(bounds.bigBlind(),
+                        bounds.currentBet() == 0 ? bounds.bigBlind() * 2 : bounds.currentBet() * 2), bounds.chips());
+                return bounds.currentBet() == 0 ? new BetAction(self.getSeatId(), betSize)
                         : new RaiseAction(self.getSeatId(), self.getRoundContribution() + betSize);
             }
             return new CheckAction(self.getSeatId());
@@ -79,13 +78,13 @@ public final class SimpleHoldemAgent implements BuiltinAgent {
             return new CallAction(self.getSeatId());
         }
 
-        int minIncrement = Math.max(1, state.getMinRaiseIncrement());
-        int maxTarget = self.getRoundContribution() + self.getChips();
-        int raiseTo = Math.min(state.getCurrentBet() + Math.max(minIncrement, state.getCurrentBet()), maxTarget);
-        if (raiseTo <= state.getCurrentBet()) {
+        if (!bounds.canRaise()) {
             return new CallAction(self.getSeatId());
         }
-        return state.getCurrentBet() == 0 ? new BetAction(self.getSeatId(), raiseTo)
-                : new RaiseAction(self.getSeatId(), raiseTo);
+        int raiseTo = Math.min(bounds.currentBet() + Math.max(bounds.minIncrement(), bounds.currentBet()), bounds.maxTarget());
+        if (raiseTo < bounds.minRaiseTarget()) {
+            raiseTo = bounds.minRaiseTarget();
+        }
+        return new RaiseAction(self.getSeatId(), raiseTo);
     }
 }

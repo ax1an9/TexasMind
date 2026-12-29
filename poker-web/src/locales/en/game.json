@@ -13,8 +13,6 @@
   "playerCount": "Players ({{current}}/{{max}})",
   "unready": "Unready",
   "readyBtn": "Ready",
-  "addSimpleAI": "+ Simple AI",
-  "addReActAgent": "+ ReAct Agent",
   "addSelectedAI": "+ Add AI",
   "startNewSession": "Start New Session",
   "startGame": "Start Game",

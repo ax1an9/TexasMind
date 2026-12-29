@@ -16,9 +16,8 @@ def test_prompt_includes_state_and_actions() -> None:
     prompt = builder.build_player_prompt(
         game_state=state,
         legal_actions=[LegalAction(type=ActionType.CALL, is_available=True)],
-        memory_context="recent hand was aggressive",
     )
 
     assert "Phase: FLOP" in prompt
     assert "Legal actions:" in prompt
-    assert "recent hand was aggressive" in prompt
+    assert "Memory context:" not in prompt

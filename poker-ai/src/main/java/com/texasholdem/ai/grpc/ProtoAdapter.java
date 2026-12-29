@@ -1,5 +1,6 @@
 package com.texasholdem.ai.grpc;
 
+import com.texasholdem.ai.algo.LegalActionGenerator;
 import com.texasholdem.core.model.*;
 import poker_agent.PokerAgentOuterClass;
 
@@ -11,8 +12,6 @@ import java.util.List;
  * with the Python agent.
  */
 public final class ProtoAdapter {
-
-    private static final int DEFAULT_BIG_BLIND = 10;
 
     private ProtoAdapter() {}
 
@@ -213,45 +212,30 @@ public final class ProtoAdapter {
         List<PokerAgentOuterClass.LegalAction> actions =
                 new ArrayList<PokerAgentOuterClass.LegalAction>();
 
-        int currentBet = state.getCurrentBet();
-        int toCall = Math.max(0, currentBet - self.getRoundContribution());
-        int chips = self.getChips();
-        int bigBlind = state.getBigBlind() > 0 ? state.getBigBlind() : DEFAULT_BIG_BLIND;
-        int maxRoundTarget = self.getRoundContribution() + chips;
+        LegalActionGenerator.ActionBounds b = LegalActionGenerator.computeBounds(state, self);
 
         // FOLD: available if there is something to call
-        actions.add(toProto(ActionType.FOLD, toCall > 0, 0, 0));
+        actions.add(toProto(ActionType.FOLD, b.toCall() > 0, 0, 0));
 
         // CHECK: available if nothing to call
-        actions.add(toProto(ActionType.CHECK, toCall <= 0, 0, 0));
+        actions.add(toProto(ActionType.CHECK, b.toCall() <= 0, 0, 0));
 
         // CALL: available if there is something to call and player has chips
-        if (toCall > 0 && chips > 0) {
-            int callAmount = Math.min(toCall, chips);
+        if (b.toCall() > 0 && b.chips() > 0) {
+            int callAmount = Math.min(b.toCall(), b.chips());
             actions.add(toProto(ActionType.CALL, true, callAmount, callAmount));
         } else {
             actions.add(toProto(ActionType.CALL, false, 0, 0));
         }
 
         // BET: available if no current bet and player has chips
-        if (currentBet == 0 && chips > 0) {
-            int minBet = Math.min(bigBlind, chips);
-            actions.add(toProto(ActionType.BET, true, minBet, chips));
-        } else {
-            actions.add(toProto(ActionType.BET, false, 0, 0));
-        }
+        actions.add(toProto(ActionType.BET, b.canBet(), b.minBet(), b.canBet() ? b.chips() : 0));
 
         // RAISE: available if current bet > 0 and player has more chips than toCall
-        if (currentBet > 0 && chips > toCall) {
-            int minIncrement = Math.max(1, state.getMinRaiseIncrement());
-            int minRaiseTarget = Math.min(currentBet + minIncrement, maxRoundTarget);
-            actions.add(toProto(ActionType.RAISE, true, minRaiseTarget, maxRoundTarget));
-        } else {
-            actions.add(toProto(ActionType.RAISE, false, 0, 0));
-        }
+        actions.add(toProto(ActionType.RAISE, b.canRaise(), b.minRaiseTarget(), b.canRaise() ? b.maxTarget() : 0));
 
         // ALL_IN: available if player has chips
-        actions.add(toProto(ActionType.ALL_IN, chips > 0, chips, chips));
+        actions.add(toProto(ActionType.ALL_IN, b.chips() > 0, b.chips(), b.chips()));
 
         return actions;
     }

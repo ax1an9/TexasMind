@@ -13,8 +13,6 @@
   "playerCount": "玩家 ({{current}}/{{max}})",
   "unready": "取消准备",
   "readyBtn": "准备",
-  "addSimpleAI": "+ Simple AI",
-  "addReActAgent": "+ ReAct Agent",
   "addSelectedAI": "+ 添加 AI",
   "startNewSession": "开始新一局",
   "startGame": "开始游戏",

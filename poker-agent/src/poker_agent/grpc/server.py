@@ -9,8 +9,7 @@ import time
 import grpc
 
 from ..config.loader import load_config
-from ..models import ActionEntry, ActionResponse, ActionType, Card, DecisionRequest, GamePhase, GameStateView, HintResult, LegalAction, PlayerSummary, PlayerView, PotInfo, PotSlice, Rank, Suit, TimingInfo
-from .adapter import ProtoAdapter
+from ..models import ActionEntry, ActionType, Card, DecisionRequest, GamePhase, GameStateView, LegalAction, PlayerSummary, PlayerView, PotInfo, PotSlice, Rank, Suit, TimingInfo
 from .generated import poker_agent_pb2 as pb2
 from .generated import poker_agent_pb2_grpc as pb2_grpc
 from .registry import AgentRegistry
@@ -21,9 +20,6 @@ log = logging.getLogger(__name__)
 @dataclass
 class PokerAgentService(pb2_grpc.PokerAgentServicer):
     registry: AgentRegistry
-
-    def __post_init__(self) -> None:
-        self.adapter = ProtoAdapter()
 
     async def Register(self, request: pb2.RegisterRequest, context: grpc.aio.ServicerContext) -> pb2.RegisterResponse:
         message = f"registered {request.agent_name or request.agent_id}"

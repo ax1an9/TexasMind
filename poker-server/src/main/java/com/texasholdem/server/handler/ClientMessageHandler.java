@@ -3,6 +3,7 @@ package com.texasholdem.server.handler;
 import com.texasholdem.ai.HintResult;
 import com.texasholdem.common.protocol.*;
 import com.texasholdem.core.model.*;
+import com.texasholdem.server.replay.HandAnalysisService;
 import com.texasholdem.server.room.GameRoom;
 import com.texasholdem.server.room.RoomManager;
 import com.texasholdem.server.service.BroadcastService;
@@ -201,7 +202,7 @@ public class ClientMessageHandler {
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
 
-        Action action = createAction(userId, request.getAction(), request.getAmount());
+        Action action = HandAnalysisService.parseAction(userId, request.getAction(), request.getAmount());
         if (action == null) {
             broadcastService.sendToUser(userId, "/queue/error",
                     new ErrorMessage("Invalid action: " + request.getAction(), "INVALID_ACTION"));
@@ -327,25 +328,10 @@ public class ClientMessageHandler {
     }
 
     private String classifyStyle(String tightness, String aggressiveness) {
-        if ("tight".equals(tightness) && "aggressive".equals(aggressiveness)) return "TAG";
+        if (("tight".equals(tightness) || "medium".equals(tightness)) && "aggressive".equals(aggressiveness)) return "TAG";
         if ("tight".equals(tightness) && "passive".equals(aggressiveness)) return "Rock";
         if ("loose".equals(tightness) && "aggressive".equals(aggressiveness)) return "LAG";
-        if ("loose".equals(tightness) && "passive".equals(aggressiveness)) return "Calling Station";
+        if (("loose".equals(tightness) || "medium".equals(tightness)) && "passive".equals(aggressiveness)) return "Calling Station";
         return "Unknown";
-    }
-
-    private Action createAction(String playerId, String actionType, int amount) {
-        if (actionType == null) {
-            return null;
-        }
-        switch (actionType.toUpperCase()) {
-            case "FOLD": return new FoldAction(playerId);
-            case "CHECK": return new CheckAction(playerId);
-            case "CALL": return new CallAction(playerId);
-            case "BET": return new BetAction(playerId, amount);
-            case "RAISE": return new RaiseAction(playerId, amount);
-            case "ALL_IN": return new AllInAction(playerId);
-            default: return null;
-        }
     }
 }

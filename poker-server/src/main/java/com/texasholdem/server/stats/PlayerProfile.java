@@ -28,7 +28,6 @@ public class PlayerProfile {
         private int windowSize = 0;
         private int handsPlayed = 0;
         private String lastSessionId;
-        private List<String> handIds = new ArrayList<>();
         private List<HandStatRecord> records = new ArrayList<>();
         private StatEntry vpip = new StatEntry();
         private StatEntry pfr = new StatEntry();
@@ -41,7 +40,6 @@ public class PlayerProfile {
 
         public void resetAll() {
             this.handsPlayed = 0;
-            this.handIds.clear();
             this.records.clear();
             this.vpip.reset();
             this.pfr.reset();

@@ -355,14 +355,19 @@ public class HandAnalysisService {
     }
 
     private Action toCoreAction(ActionRecord ar) {
-        if (ar == null || ar.getActionType() == null || ar.getSeatId() == null) return null;
-        switch (ar.getActionType()) {
-            case "FOLD": return new FoldAction(ar.getSeatId());
-            case "CHECK": return new CheckAction(ar.getSeatId());
-            case "CALL": return new CallAction(ar.getSeatId());
-            case "BET": return new BetAction(ar.getSeatId(), ar.getAmount());
-            case "RAISE": return new RaiseAction(ar.getSeatId(), ar.getAmount());
-            case "ALL_IN": return new AllInAction(ar.getSeatId());
+        if (ar == null) return null;
+        return parseAction(ar.getSeatId(), ar.getActionType(), ar.getAmount());
+    }
+
+    public static Action parseAction(String playerId, String actionType, int amount) {
+        if (playerId == null || actionType == null) return null;
+        switch (actionType.toUpperCase(Locale.ROOT)) {
+            case "FOLD": return new FoldAction(playerId);
+            case "CHECK": return new CheckAction(playerId);
+            case "CALL": return new CallAction(playerId);
+            case "BET": return new BetAction(playerId, amount);
+            case "RAISE": return new RaiseAction(playerId, amount);
+            case "ALL_IN": return new AllInAction(playerId);
             default: return null;
         }
     }

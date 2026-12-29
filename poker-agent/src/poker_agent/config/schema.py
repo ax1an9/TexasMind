@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -16,16 +16,6 @@ class LLMConfig(BaseModel):
 
 class ToolConfig(BaseModel):
     enabled: bool = True
-    weight: float = 1.0
-    params: dict[str, Any] = Field(default_factory=dict)
-
-
-class MemoryConfig(BaseModel):
-    hand_memory: bool = True
-    opponent_memory: bool = True
-    session_memory: bool = True
-    persistence: Literal["memory", "file"] = "memory"
-    file_path: str = "./data/memory"
 
 
 class AgentConfig(BaseModel):
@@ -33,8 +23,6 @@ class AgentConfig(BaseModel):
     mode: Literal["player", "advisor"] = "player"
     llm: LLMConfig = Field(default_factory=LLMConfig)
     tools: dict[str, ToolConfig] = Field(default_factory=dict)
-    memory: MemoryConfig = Field(default_factory=MemoryConfig)
-    max_retries: int = 2
     timeout_ms: int = 10000
 
     def is_tool_enabled(self, tool_name: str) -> bool:

@@ -12,24 +12,21 @@ class PromptBuilder:
         self,
         game_state: GameStateView,
         legal_actions: list[LegalAction],
-        memory_context: str = "",
     ) -> str:
-        return self._build_prompt("player", game_state, legal_actions, memory_context)
+        return self._build_prompt("player", game_state, legal_actions)
 
     def build_advisor_prompt(
         self,
         game_state: GameStateView,
         legal_actions: list[LegalAction],
-        memory_context: str = "",
     ) -> str:
-        return self._build_prompt("advisor", game_state, legal_actions, memory_context)
+        return self._build_prompt("advisor", game_state, legal_actions)
 
     def _build_prompt(
         self,
         role: str,
         game_state: GameStateView,
         legal_actions: list[LegalAction],
-        memory_context: str,
     ) -> str:
         action_lines = [
             f"- {action.type.value} (min={action.min_amount}, max={action.max_amount}, available={action.is_available})"
@@ -47,7 +44,6 @@ class PromptBuilder:
             f"- [{entry.phase.value}] {entry.seat_id}: {entry.action_type.value} {entry.amount}"
             for entry in game_state.action_history[-16:]
         ] or ["- none"]
-        memory_block = memory_context.strip() or "no memory context"
 
         return "\n".join(
             [
@@ -68,9 +64,6 @@ class PromptBuilder:
                 "",
                 "Legal actions:",
                 *action_lines,
-                "",
-                "Memory context:",
-                memory_block,
                 "",
                 "Respond in the following format:",
                 "Thought: concise reasoning",

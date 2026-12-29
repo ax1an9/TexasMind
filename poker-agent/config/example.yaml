@@ -17,9 +17,3 @@ tools:
     enabled: false
   history_analysis:
     enabled: true
-
-memory:
-  hand_memory: true
-  opponent_memory: true
-  session_memory: true
-  persistence: memory

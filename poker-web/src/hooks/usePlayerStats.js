@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useWebSocket } from '../context/WebSocketContext';
 
-export function usePlayerStats(playerId, statsWindow = 'allTime') {
+export function usePlayerStats(playerId, statsWindow = 'allTime', includeStyle = false) {
   const { connected, subscribe, send } = useWebSocket();
   const [stats, setStats] = useState(null);
   const [style, setStyle] = useState(null);
@@ -9,8 +9,10 @@ export function usePlayerStats(playerId, statsWindow = 'allTime') {
   const fetchStats = useCallback(() => {
     if (!playerId || !connected) return;
     send('/app/player/stats', { playerId, window: statsWindow });
-    send('/app/player/style', { playerId });
-  }, [playerId, statsWindow, connected, send]);
+    if (includeStyle) {
+      send('/app/player/style', { playerId });
+    }
+  }, [playerId, statsWindow, includeStyle, connected, send]);
 
   useEffect(() => {
     if (!playerId || !connected) return;
@@ -24,18 +26,23 @@ export function usePlayerStats(playerId, statsWindow = 'allTime') {
       }
     });
 
-    const unsub2 = subscribe('/user/queue/player-style', (msg) => {
-      try {
-        const data = JSON.parse(msg.body);
-        if (data.playerId === playerId) setStyle(data);
-      } catch (e) {
-        console.warn('Failed to parse player-style message:', e);
-      }
-    });
+    const unsub2 = includeStyle
+      ? subscribe('/user/queue/player-style', (msg) => {
+        try {
+          const data = JSON.parse(msg.body);
+          if (data.playerId === playerId) setStyle(data);
+        } catch (e) {
+          console.warn('Failed to parse player-style message:', e);
+        }
+      })
+      : null;
 
     fetchStats();
-    return () => { unsub1(); unsub2(); };
-  }, [playerId, connected, subscribe, fetchStats]);
+    return () => {
+      unsub1();
+      if (unsub2) unsub2();
+    };
+  }, [playerId, includeStyle, connected, subscribe, fetchStats]);
 
   return { stats, style, refresh: fetchStats };
 }

@@ -1,6 +1,6 @@
 """Configuration models and loader for the poker agent."""
 
 from .loader import load_config
-from .schema import AgentConfig, LLMConfig, MemoryConfig, ToolConfig
+from .schema import AgentConfig, LLMConfig, ToolConfig
 
-__all__ = ["AgentConfig", "LLMConfig", "MemoryConfig", "ToolConfig", "load_config"]
+__all__ = ["AgentConfig", "LLMConfig", "ToolConfig", "load_config"]

@@ -64,20 +64,11 @@ public class ReplayController {
     public ResponseEntity<?> getSession(
             @PathVariable String sessionId,
             @RequestHeader(value = "Authorization", required = false) String authHeader) {
-        Optional<String> userOpt = authService.resolveUser(authHeader);
-        if (!userOpt.isPresent()) {
-            return unauthorized();
+        AuthorizedSession auth = resolveAuthorizedSession(sessionId, authHeader);
+        if (auth.error() != null) {
+            return auth.error();
         }
-        String userId = userOpt.get();
-        Optional<GameSessionRecord> sessionOpt = replayStore.getSession(sessionId);
-        if (!sessionOpt.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Collections.singletonMap("error", "Replay session not found"));
-        }
-        GameSessionRecord s = sessionOpt.get();
-        if (!isParticipant(s, userId)) {
-            return forbidden();
-        }
+        GameSessionRecord s = auth.session();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessionId", s.getSessionId());
         body.put("roomId", s.getRoomId());
@@ -94,29 +85,11 @@ public class ReplayController {
             @PathVariable String sessionId,
             @PathVariable int handNumber,
             @RequestHeader(value = "Authorization", required = false) String authHeader) {
-        Optional<String> userOpt = authService.resolveUser(authHeader);
-        if (!userOpt.isPresent()) {
-            return unauthorized();
+        AuthorizedHand auth = resolveAuthorizedHand(sessionId, handNumber, authHeader);
+        if (auth.error() != null) {
+            return auth.error();
         }
-        String userId = userOpt.get();
-        Optional<GameSessionRecord> sessionOpt = replayStore.getSession(sessionId);
-        if (!sessionOpt.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Collections.singletonMap("error", "Replay session not found"));
-        }
-        if (!isParticipant(sessionOpt.get(), userId)) {
-            return forbidden();
-        }
-        Optional<HandRecord> handOpt = replayStore.getHand(sessionId, handNumber);
-        if (!handOpt.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Collections.singletonMap("error", "Hand replay not found"));
-        }
-        HandRecord hand = handOpt.get();
-        if (!isHandParticipant(hand, userId)) {
-            return forbidden();
-        }
-        return ResponseEntity.ok(hand);
+        return ResponseEntity.ok(auth.hand());
     }
 
     @GetMapping("/sessions/{sessionId}/hands/{handNumber}/analyze")
@@ -125,9 +98,9 @@ public class ReplayController {
             @PathVariable int handNumber,
             @RequestParam(value = "agentType", defaultValue = "monte_carlo") String agentType,
             @RequestHeader(value = "Authorization", required = false) String authHeader) {
-        Optional<String> userOpt = authService.resolveUser(authHeader);
-        if (!userOpt.isPresent()) {
-            return unauthorized();
+        AuthorizedHand auth = resolveAuthorizedHand(sessionId, handNumber, authHeader);
+        if (auth.error() != null) {
+            return auth.error();
         }
         if (handAnalysisService == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -137,33 +110,53 @@ public class ReplayController {
             return ResponseEntity.badRequest()
                     .body(Collections.singletonMap("error", "Unsupported coach agentType: " + agentType));
         }
-        String userId = userOpt.get();
-        Optional<GameSessionRecord> sessionOpt = replayStore.getSession(sessionId);
-        if (!sessionOpt.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Collections.singletonMap("error", "Replay session not found"));
-        }
-        if (!isParticipant(sessionOpt.get(), userId)) {
-            return forbidden();
-        }
-        Optional<HandRecord> handOpt = replayStore.getHand(sessionId, handNumber);
-        if (!handOpt.isPresent()) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(Collections.singletonMap("error", "Hand replay not found"));
-        }
-        HandRecord hand = handOpt.get();
-        if (!isHandParticipant(hand, userId)) {
-            return forbidden();
-        }
         try {
             // Strictly lock analysis target to the authenticated caller's own seat
             HandAnalysisResult analysis = handAnalysisService.analyzeHand(
-                    sessionId, hand, userId, agentType);
+                    sessionId, auth.hand(), auth.userId(), agentType);
             return ResponseEntity.ok(analysis);
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Collections.singletonMap("error", e.getMessage()));
         }
+    }
+
+    private record AuthorizedSession(String userId, GameSessionRecord session, ResponseEntity<?> error) {}
+    private record AuthorizedHand(String userId, HandRecord hand, ResponseEntity<?> error) {}
+
+    private AuthorizedSession resolveAuthorizedSession(String sessionId, String authHeader) {
+        Optional<String> userOpt = authService.resolveUser(authHeader);
+        if (!userOpt.isPresent()) {
+            return new AuthorizedSession(null, null, unauthorized());
+        }
+        String userId = userOpt.get();
+        Optional<GameSessionRecord> sessionOpt = replayStore.getSession(sessionId);
+        if (!sessionOpt.isPresent()) {
+            return new AuthorizedSession(userId, null, ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Collections.singletonMap("error", "Replay session not found")));
+        }
+        GameSessionRecord session = sessionOpt.get();
+        if (!isParticipant(session, userId)) {
+            return new AuthorizedSession(userId, null, forbidden());
+        }
+        return new AuthorizedSession(userId, session, null);
+    }
+
+    private AuthorizedHand resolveAuthorizedHand(String sessionId, int handNumber, String authHeader) {
+        AuthorizedSession sessionAuth = resolveAuthorizedSession(sessionId, authHeader);
+        if (sessionAuth.error() != null) {
+            return new AuthorizedHand(sessionAuth.userId(), null, sessionAuth.error());
+        }
+        Optional<HandRecord> handOpt = replayStore.getHand(sessionId, handNumber);
+        if (!handOpt.isPresent()) {
+            return new AuthorizedHand(sessionAuth.userId(), null, ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Collections.singletonMap("error", "Hand replay not found")));
+        }
+        HandRecord hand = handOpt.get();
+        if (!isHandParticipant(hand, sessionAuth.userId())) {
+            return new AuthorizedHand(sessionAuth.userId(), null, forbidden());
+        }
+        return new AuthorizedHand(sessionAuth.userId(), hand, null);
     }
 
     private boolean isParticipant(GameSessionRecord session, String userId) {

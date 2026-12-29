@@ -166,11 +166,8 @@ def _assert_memory(
     min_decisions: int = 1,
     min_snapshots: int = 1,
 ) -> None:
-    """Verify ADR-002 stateless invariant: shared agent does not accumulate cross-request memory."""
-    hm = agent.memory.hand_memory
-    assert hm is not None
-    assert len(hm.decisions) == 0, f"Expected stateless agent (0 decisions), got {len(hm.decisions)}"
-    assert len(hm.snapshots) == 0, f"Expected stateless agent (0 snapshots), got {len(hm.snapshots)}"
+    """Verify ADR-002 stateless invariant: shared agent has no mutable cross-request memory."""
+    assert not hasattr(agent, "memory"), "Expected stateless agent without mutable memory attribute"
 
 
 # ── Default legal actions used across multiple tests ───────────────────

@@ -1,24 +1,30 @@
 import i18n from '../i18n';
 
-const STYLE_KEYS = {
-  'tight-passive': { name: 'Rock', emoji: '🪨', descKey: 'styleRock' },
-  'tight-aggressive': { name: 'TAG', emoji: '🎯', descKey: 'styleTAG' },
-  'medium-passive': { name: 'Calling Station', emoji: '📞', descKey: 'styleMediumPassive' },
-  'medium-aggressive': { name: 'TAG', emoji: '🎯', descKey: 'styleMediumAggressive' },
-  'loose-passive': { name: 'Calling Station', emoji: '📞', descKey: 'styleLoosePassive' },
-  'loose-aggressive': { name: 'LAG', emoji: '🔥', descKey: 'styleLooseAggressive' },
+const STYLE_META = {
+  'tight-passive': { emoji: '🪨', descKey: 'styleRock' },
+  'tight-aggressive': { emoji: '🎯', descKey: 'styleTAG' },
+  'medium-passive': { emoji: '📞', descKey: 'styleMediumPassive' },
+  'medium-aggressive': { emoji: '🎯', descKey: 'styleMediumAggressive' },
+  'loose-passive': { emoji: '📞', descKey: 'styleLoosePassive' },
+  'loose-aggressive': { emoji: '🔥', descKey: 'styleLooseAggressive' },
 };
 
-export function classifyPlayerStyle(vpip, pfr) {
-  const tightness = vpip < 0.14 ? 'tight' : vpip < 0.23 ? 'medium' : 'loose';
-  const pfrVpipRatio = vpip > 0 ? pfr / vpip : 0;
-  const aggressiveness = pfrVpipRatio > 0.75 ? 'aggressive' : 'passive';
-
-  const style = STYLE_KEYS[`${tightness}-${aggressiveness}`];
-  if (!style) {
-    return { name: 'Unknown', emoji: '❓', desc: i18n.t('profile:insufficientData') };
+export function formatPlayerStyle(serverStyle) {
+  if (!serverStyle) return null;
+  const key = `${serverStyle.tightness || ''}-${serverStyle.aggressiveness || ''}`;
+  const meta = STYLE_META[key];
+  if (!meta) {
+    return {
+      name: serverStyle.primaryStyle || 'Unknown',
+      emoji: '❓',
+      desc: i18n.t('profile:insufficientData'),
+    };
   }
-  return { name: style.name, emoji: style.emoji, desc: i18n.t(`profile:${style.descKey}`) };
+  return {
+    name: serverStyle.primaryStyle || 'Unknown',
+    emoji: meta.emoji,
+    desc: i18n.t(`profile:${meta.descKey}`),
+  };
 }
 
 export function formatPercent(value) {

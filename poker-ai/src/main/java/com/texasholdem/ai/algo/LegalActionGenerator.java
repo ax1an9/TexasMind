@@ -43,38 +43,67 @@ public final class LegalActionGenerator {
         return generate(state, self, fracs);
     }
 
+    public static final int DEFAULT_BIG_BLIND = 10;
+
     /**
-     * Generates a compact discrete action abstraction with custom pot-fraction bet/raise sizes.
+     * Canonical rule-legal action bounds for a given state and acting player.
      */
-    public static List<Action> generate(GameState state, PlayerState self, double[] potFractions) {
-        String seatId = self.getSeatId();
+    public record ActionBounds(
+            int currentBet,
+            int toCall,
+            int chips,
+            int pot,
+            int bigBlind,
+            int minIncrement,
+            int maxTarget,
+            boolean canBet,
+            int minBet,
+            boolean canRaise,
+            int minRaiseTarget
+    ) {}
+
+    public static ActionBounds computeBounds(GameState state, PlayerState self) {
         int currentBet = state.getCurrentBet();
         int toCall = Math.max(0, currentBet - self.getRoundContribution());
         int chips = self.getChips();
         int maxTarget = self.getRoundContribution() + chips;
         int pot = Math.max(1, state.getPot() != null ? state.getPot().getTotalPot() : 0);
-        int bigBlind = Math.max(1, state.getBigBlind() > 0 ? state.getBigBlind() : 2);
-        int minInc = Math.max(bigBlind, state.getMinRaiseIncrement());
+        int bigBlind = Math.max(1, state.getBigBlind() > 0 ? state.getBigBlind() : DEFAULT_BIG_BLIND);
+        int minIncrement = Math.max(1, state.getMinRaiseIncrement() > 0 ? state.getMinRaiseIncrement() : bigBlind);
+        boolean canBet = currentBet == 0 && chips > 0;
+        int minBet = canBet ? Math.min(bigBlind, chips) : 0;
+        boolean canRaise = currentBet > 0 && chips > toCall && maxTarget > currentBet;
+        int minRaiseTarget = canRaise ? Math.min(currentBet + minIncrement, maxTarget) : 0;
+        return new ActionBounds(currentBet, toCall, chips, pot, bigBlind, minIncrement, maxTarget,
+                canBet, minBet, canRaise, minRaiseTarget);
+    }
+
+    /**
+     * Generates a compact discrete action abstraction with custom pot-fraction bet/raise sizes.
+     */
+    public static List<Action> generate(GameState state, PlayerState self, double[] potFractions) {
+        String seatId = self.getSeatId();
+        ActionBounds bounds = computeBounds(state, self);
 
         Map<String, Action> unique = new LinkedHashMap<String, Action>();
 
-        if (toCall > 0) {
+        if (bounds.toCall() > 0) {
             unique.put("FOLD:0", new FoldAction(seatId));
-            if (chips <= toCall) {
+            if (bounds.chips() <= bounds.toCall()) {
                 unique.put("ALL_IN:0", new AllInAction(seatId));
                 return new ArrayList<Action>(unique.values());
             }
             unique.put("CALL:0", new CallAction(seatId));
         } else {
             unique.put("CHECK:0", new CheckAction(seatId));
-            if (chips <= 0) {
+            if (bounds.chips() <= 0) {
                 return new ArrayList<Action>(unique.values());
             }
         }
 
         if (potFractions != null) {
             for (double frac : potFractions) {
-                Action sized = buildSizedAggressiveAction(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, frac);
+                Action sized = buildSizedAggressiveAction(seatId, bounds, frac);
                 if (sized != null) {
                     String key = sized.getType().name() + ":" + sized.getAmount();
                     unique.put(key, sized);
@@ -82,35 +111,31 @@ public final class LegalActionGenerator {
             }
         }
 
-        if (chips > 0) {
+        if (bounds.chips() > 0) {
             unique.put("ALL_IN:0", new AllInAction(seatId));
         }
 
         return new ArrayList<Action>(unique.values());
     }
 
-    private static Action buildSizedAggressiveAction(String seatId, int currentBet, int toCall,
-                                                     int pot, int bigBlind, int minInc,
-                                                     int maxTarget, double potFraction) {
-        if (currentBet == 0) {
-            int rawBet = (int) Math.round(pot * potFraction);
-            int betAmount = Math.max(bigBlind, rawBet);
-            if (betAmount >= maxTarget) {
+    public static Action buildSizedAggressiveAction(String seatId, ActionBounds bounds, double potFraction) {
+        int minInc = Math.max(bounds.bigBlind(), bounds.minIncrement());
+        if (bounds.currentBet() == 0) {
+            int rawBet = (int) Math.round(bounds.pot() * potFraction);
+            int betAmount = Math.max(bounds.bigBlind(), rawBet);
+            if (betAmount >= bounds.maxTarget()) {
                 return null; // covered by ALL_IN
             }
             return new BetAction(seatId, betAmount);
         } else {
-            int minRaiseTarget = currentBet + minInc;
-            if (maxTarget <= currentBet) {
-                return null;
-            }
-            if (minRaiseTarget >= maxTarget) {
+            int minRaiseTarget = bounds.currentBet() + minInc;
+            if (bounds.maxTarget() <= bounds.currentBet() || minRaiseTarget >= bounds.maxTarget()) {
                 return null; // only ALL_IN can raise
             }
-            int effectivePot = pot + toCall;
-            int desiredTarget = currentBet + Math.max(minInc, (int) Math.round(effectivePot * potFraction));
-            int target = Math.max(minRaiseTarget, Math.min(desiredTarget, maxTarget));
-            if (target >= maxTarget) {
+            int effectivePot = bounds.pot() + bounds.toCall();
+            int desiredTarget = bounds.currentBet() + Math.max(minInc, (int) Math.round(effectivePot * potFraction));
+            int target = Math.max(minRaiseTarget, Math.min(desiredTarget, bounds.maxTarget()));
+            if (target >= bounds.maxTarget()) {
                 return null; // covered by ALL_IN
             }
             return new RaiseAction(seatId, target);

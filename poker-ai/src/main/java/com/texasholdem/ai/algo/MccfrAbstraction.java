@@ -4,14 +4,12 @@ import com.texasholdem.ai.HandStrengthEstimator;
 import com.texasholdem.core.model.Action;
 import com.texasholdem.core.model.ActionType;
 import com.texasholdem.core.model.AllInAction;
-import com.texasholdem.core.model.BetAction;
 import com.texasholdem.core.model.CallAction;
 import com.texasholdem.core.model.CheckAction;
 import com.texasholdem.core.model.FoldAction;
 import com.texasholdem.core.model.GamePhase;
 import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
-import com.texasholdem.core.model.RaiseAction;
 
 import java.util.List;
 
@@ -43,32 +41,26 @@ public final class MccfrAbstraction {
     public static Action[] mapLegalSlots(GameState state, PlayerState self, boolean allowRaise) {
         Action[] slots = new Action[NUM_SLOTS];
         String seatId = self.getSeatId();
-        int currentBet = state.getCurrentBet();
-        int toCall = Math.max(0, currentBet - self.getRoundContribution());
-        int chips = self.getChips();
-        int maxTarget = self.getRoundContribution() + chips;
-        int pot = Math.max(1, state.getPot() != null ? state.getPot().getTotalPot() : 0);
-        int bigBlind = Math.max(1, state.getBigBlind() > 0 ? state.getBigBlind() : 2);
-        int minInc = Math.max(bigBlind, state.getMinRaiseIncrement());
+        LegalActionGenerator.ActionBounds bounds = LegalActionGenerator.computeBounds(state, self);
 
-        if (toCall > 0) {
+        if (bounds.toCall() > 0) {
             slots[SLOT_FOLD] = new FoldAction(seatId);
-            if (chips <= toCall) {
+            if (bounds.chips() <= bounds.toCall()) {
                 slots[SLOT_ALL_IN] = new AllInAction(seatId);
                 return slots;
             }
             slots[SLOT_CHECK_CALL] = new CallAction(seatId);
         } else {
             slots[SLOT_CHECK_CALL] = new CheckAction(seatId);
-            if (chips <= 0) {
+            if (bounds.chips() <= 0) {
                 return slots;
             }
         }
 
-        if (allowRaise && chips > 0) {
-            Action small = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, BetSizingPolicy.SMALL_BET);
-            Action med = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, BetSizingPolicy.MED_BET);
-            Action over = buildSized(seatId, currentBet, toCall, pot, bigBlind, minInc, maxTarget, BetSizingPolicy.OVER_BET);
+        if (allowRaise && bounds.chips() > 0) {
+            Action small = LegalActionGenerator.buildSizedAggressiveAction(seatId, bounds, BetSizingPolicy.SMALL_BET);
+            Action med = LegalActionGenerator.buildSizedAggressiveAction(seatId, bounds, BetSizingPolicy.MED_BET);
+            Action over = LegalActionGenerator.buildSizedAggressiveAction(seatId, bounds, BetSizingPolicy.OVER_BET);
             if (small != null) {
                 slots[SLOT_BET_SMALL] = small;
             }
@@ -84,27 +76,6 @@ public final class MccfrAbstraction {
         }
 
         return slots;
-    }
-
-    private static Action buildSized(String seatId, int currentBet, int toCall, int pot,
-                                     int bigBlind, int minInc, int maxTarget, double fraction) {
-        if (currentBet == 0) {
-            int bet = Math.max(bigBlind, (int) Math.round(pot * fraction));
-            if (bet >= maxTarget) {
-                return null;
-            }
-            return new BetAction(seatId, bet);
-        }
-        int minRaiseTarget = currentBet + minInc;
-        if (minRaiseTarget >= maxTarget) {
-            return null;
-        }
-        int desired = currentBet + Math.max(minInc, (int) Math.round((pot + toCall) * fraction));
-        int target = Math.max(minRaiseTarget, Math.min(desired, maxTarget));
-        if (target >= maxTarget) {
-            return null;
-        }
-        return new RaiseAction(seatId, target);
     }
 
     /**
