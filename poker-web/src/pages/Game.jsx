@@ -27,6 +27,8 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave, onRe
   const [topicAuth, setTopicAuth] = useState({ roomId: null, epoch: 0 });
   const prevPhaseRef = useRef(null);
   const prevHandRef = useRef(null);
+  const prevBetRef = useRef(null);
+  const lastAutoHintKeyRef = useRef(null);
   const reconnectCountRef = useRef(reconnectCount);
   const onResumeFailedRef = useRef(onResumeFailed);
 
@@ -55,12 +57,23 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave, onRe
       if (data.phase !== 'SETTLED') {
         setGameResult(null);
         setSessionSummary(null);
+      } else {
+        setHint(null);
       }
-      if (prevHandRef.current !== null && prevHandRef.current !== data.handNumber) {
+      const handKey = data.gameId || data.handNumber || null;
+      const handChanged = prevHandRef.current !== null && prevHandRef.current !== handKey;
+      const phaseChanged = prevPhaseRef.current !== null && prevPhaseRef.current !== data.phase;
+      const betChanged = prevBetRef.current !== null && prevBetRef.current !== data.currentBet;
+      if (handChanged) {
         setHint(null);
         setActionRequired(null);
+        lastAutoHintKeyRef.current = null;
+      } else if (phaseChanged || betChanged) {
+        setHint(null);
       }
-      prevHandRef.current = data.handNumber;
+      prevHandRef.current = handKey;
+      prevPhaseRef.current = data.phase;
+      prevBetRef.current = data.currentBet;
 
       const myTurn = data.currentPlayerId === userId;
       setIsMyTurn(myTurn);
@@ -73,15 +86,17 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave, onRe
       }
 
       const selfPlayer = (data.players || []).find(p => p.seatId === userId);
-      const prev = prevPhaseRef.current;
       if (
-        prev !== data.phase &&
+        myTurn &&
         (data.phase === 'FLOP' || data.phase === 'TURN' || data.phase === 'RIVER') &&
         selfPlayer && !selfPlayer.folded && !selfPlayer.allIn
       ) {
-        send('/app/game/hint', { roomId });
+        const autoHintKey = `${handKey}|${data.phase}|${data.currentBet}|${data.pot?.totalPot || 0}`;
+        if (lastAutoHintKeyRef.current !== autoHintKey) {
+          lastAutoHintKeyRef.current = autoHintKey;
+          send('/app/game/hint', { roomId });
+        }
       }
-      prevPhaseRef.current = data.phase;
     });
 
     const unsub2 = subscribe('/user/queue/action-required', (msg) => {
@@ -193,6 +208,9 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave, onRe
     setLastPotAmount(0);
     setHint(null);
     prevPhaseRef.current = null;
+    prevHandRef.current = null;
+    prevBetRef.current = null;
+    lastAutoHintKeyRef.current = null;
   };
 
   const handleReady = () => {
@@ -221,7 +239,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave, onRe
   const isHost = roomState?.hostId === userId;
   const mySlot = roomState?.players?.find(p => p.seatId === userId);
   const myReady = mySlot?.ready;
-  const isEliminatedSpectator = Boolean(inGame && mySlot?.eliminated);
+  const isEliminatedSpectator = Boolean(inGame && !self && mySlot?.eliminated);
   const isReconnectedSpectator = Boolean(inGame && !self && !mySlot?.eliminated);
   const canStart = roomState?.canStart && isHost;
   const roomModeLabel = roomState?.gameMode === 'CLASSIC'

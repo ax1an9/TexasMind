@@ -28,33 +28,36 @@ public class UserInterceptor implements ChannelInterceptor {
     private static final String ROOM_TOPIC_PREFIX = "/topic/room/";
 
     private final AuthService authService;
-    private final RoomManager roomManager;
+    private final Supplier<RoomManager> roomManagerSupplier;
     private final Supplier<SimpMessagingTemplate> messagingTemplateSupplier;
 
     public UserInterceptor(AuthService authService) {
-        this(authService, null, (Supplier<SimpMessagingTemplate>) null);
+        this(authService, (Supplier<RoomManager>) null, (Supplier<SimpMessagingTemplate>) null);
     }
 
     public UserInterceptor(AuthService authService, RoomManager roomManager) {
-        this(authService, roomManager, (Supplier<SimpMessagingTemplate>) null);
+        this(authService, () -> roomManager, (Supplier<SimpMessagingTemplate>) null);
     }
 
     public UserInterceptor(AuthService authService, RoomManager roomManager,
                            SimpMessagingTemplate messagingTemplate) {
-        this(authService, roomManager, () -> messagingTemplate);
+        this(authService, () -> roomManager, () -> messagingTemplate);
     }
 
     @Autowired
-    public UserInterceptor(AuthService authService, RoomManager roomManager,
+    public UserInterceptor(AuthService authService,
+                           ObjectProvider<RoomManager> roomManagerProvider,
                            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider) {
-        this(authService, roomManager,
+        this(authService,
+                roomManagerProvider != null ? roomManagerProvider::getIfAvailable : null,
                 messagingTemplateProvider != null ? messagingTemplateProvider::getIfAvailable : null);
     }
 
-    private UserInterceptor(AuthService authService, RoomManager roomManager,
+    private UserInterceptor(AuthService authService,
+                            Supplier<RoomManager> roomManagerSupplier,
                             Supplier<SimpMessagingTemplate> messagingTemplateSupplier) {
         this.authService = authService;
-        this.roomManager = roomManager;
+        this.roomManagerSupplier = roomManagerSupplier;
         this.messagingTemplateSupplier = messagingTemplateSupplier;
     }
 
@@ -89,6 +92,7 @@ public class UserInterceptor implements ChannelInterceptor {
             }
         } else if (StompCommand.SUBSCRIBE.equals(command)) {
             String destination = accessor.getDestination();
+            RoomManager roomManager = roomManagerSupplier != null ? roomManagerSupplier.get() : null;
             if (destination != null && destination.startsWith(ROOM_TOPIC_PREFIX) && roomManager != null) {
                 Principal user = accessor.getUser();
                 String roomId = destination.substring(ROOM_TOPIC_PREFIX.length());

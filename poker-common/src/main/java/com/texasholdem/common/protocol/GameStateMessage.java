@@ -5,6 +5,7 @@ import java.util.List;
 public class GameStateMessage extends ServerMessage {
     private String gameId;
     private String roomId;
+    private int handNumber;
     private String phase;
     private List<CardView> board;
     private List<PlayerView> players;
@@ -21,6 +22,8 @@ public class GameStateMessage extends ServerMessage {
     public void setGameId(String gameId) { this.gameId = gameId; }
     public String getRoomId() { return roomId; }
     public void setRoomId(String roomId) { this.roomId = roomId; }
+    public int getHandNumber() { return handNumber; }
+    public void setHandNumber(int handNumber) { this.handNumber = handNumber; }
     public String getPhase() { return phase; }
     public void setPhase(String phase) { this.phase = phase; }
     public List<CardView> getBoard() { return board; }

@@ -11,11 +11,14 @@ import java.util.*;
 /**
  * Default tournament elimination mode:
  * - Fixed starting chips, no rebuy, fixed blinds.
- * - Players reaching 0 chips are marked eliminated and remain in the room as spectators.
- * - Room continues in WAITING as long as >= 2 seated players still hold positive chips.
- * - Transitions to GAME_OVER once < 2 seated players hold positive chips, ranking players
- *   from champion (#1) followed by reverse elimination order, while preserving departed
- *   players in the financial ledger for global zero-sum accounting.
+ * - Players reaching 0 chips are marked eliminated and remain in the room as spectators
+ *   while other human players are still competing.
+ * - Room continues in WAITING as long as >= 2 seated players still hold positive chips
+ *   and at least 1 human player remains alive (when humans are present in the room).
+ * - Transitions to GAME_OVER once < 2 seated players hold positive chips, OR all human
+ *   players have been eliminated (avoiding bot-only deadlocks where an eliminated human
+ *   must manually advance bot hands), ranking survivors by chips followed by reverse
+ *   elimination order, while preserving departed players for global zero-sum accounting.
  */
 public class TournamentModePolicy implements RoomModePolicy {
 
@@ -51,13 +54,25 @@ public class TournamentModePolicy implements RoomModePolicy {
         }
 
         int remainingSeatedWithChips = 0;
-        for (String seatId : connections.keySet()) {
+        boolean hasAnyHumanInRoom = false;
+        int remainingHumansWithChips = 0;
+        for (Map.Entry<String, PlayerConnection> entry : connections.entrySet()) {
+            String seatId = entry.getKey();
+            PlayerConnection conn = entry.getValue();
+            boolean isHuman = conn != null && !conn.isAiAgent();
+            if (isHuman) {
+                hasAnyHumanInRoom = true;
+            }
             if (!ledger.isEliminated(seatId) && ledger.getChips(seatId) > 0) {
                 remainingSeatedWithChips++;
+                if (isHuman) {
+                    remainingHumansWithChips++;
+                }
             }
         }
 
-        boolean gameOver = remainingSeatedWithChips < 2;
+        boolean gameOver = remainingSeatedWithChips < 2
+                || (hasAnyHumanInRoom && remainingHumansWithChips == 0);
         return new SettlementDecision(gameOver, newlyEliminatedSeatIds);
     }
 

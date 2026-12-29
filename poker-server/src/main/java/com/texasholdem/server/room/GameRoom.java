@@ -639,6 +639,7 @@ public class GameRoom {
                 handleSettled();
             } else {
                 lastPotAmount = currentGameState.getPot().getTotalPot();
+                broadcastRoomState();
                 broadcastGameState();
                 handleCurrentPlayer();
             }
@@ -726,12 +727,15 @@ public class GameRoom {
 
     public HintResult getHint(String userId) {
         HintSnapshot hs = actor.ask(() -> {
-            if (currentGameState == null) return null;
+            if (currentGameState == null || currentGameState.getPhase() == GamePhase.SETTLED) return null;
             GameState sanitized = GameStateSanitizer.sanitize(currentGameState, userId);
             PlayerState self = sanitized.getPlayers().stream()
                     .filter(p -> p.getSeatId().equals(userId))
                     .findFirst().orElse(null);
-            return self != null ? new HintSnapshot(sanitized, self) : null;
+            if (self == null || self.isFolded()) {
+                return null;
+            }
+            return new HintSnapshot(sanitized, self);
         }, null);
         if (hs == null) {
             return null;

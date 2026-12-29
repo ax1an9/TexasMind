@@ -41,6 +41,7 @@ public class GameStateProjection {
         GameStateMessage msg = new GameStateMessage();
         msg.setGameId(roomId + "_" + state.getHandNumber());
         msg.setRoomId(roomId);
+        msg.setHandNumber(state.getHandNumber());
         msg.setPhase(state.getPhase().name());
         msg.setCurrentBet(state.getCurrentBet());
 

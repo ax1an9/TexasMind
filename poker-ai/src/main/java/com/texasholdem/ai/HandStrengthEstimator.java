@@ -35,8 +35,16 @@ public final class HandStrengthEstimator {
             HandValue value = handEvaluator.evaluateBest(knownCards);
             double score = score(value.getHandRank());
             String rankName = handRankName(value.getHandRank());
+            String factorDesc = rankName;
+
+            if (isBoardOnlyMadeHand(state.getBoard(), self.getHoleCards(), value)) {
+                score = score(HandRank.HIGH_CARD);
+                rankName = boardOnlyRankName(value.getHandRank(), rankName);
+                factorDesc = rankName;
+            }
+
             List<HintResult.StrengthFactor> factors = Collections.singletonList(
-                    new HintResult.StrengthFactor("hand_rank", score, rankName));
+                    new HintResult.StrengthFactor("hand_rank", score, factorDesc));
             return new Estimate(score, factors, rankName);
         }
 
@@ -86,6 +94,51 @@ public final class HandStrengthEstimator {
             case STRAIGHT_FLUSH:
             case ROYAL_FLUSH: return 1.0d;
             default: return 0.0d;
+        }
+    }
+
+    private boolean isBoardOnlyMadeHand(List<Card> board, List<Card> holeCards, HandValue bestValue) {
+        if (board == null || board.size() < 3 || holeCards == null || holeCards.isEmpty()) {
+            return false;
+        }
+        HandRank rank = bestValue.getHandRank();
+        if (rank == HandRank.HIGH_CARD) {
+            return false;
+        }
+        List<Integer> tieBreakers = bestValue.getTieBreakers();
+        switch (rank) {
+            case ONE_PAIR:
+                return !tieBreakers.isEmpty() && !holeContainsRank(holeCards, tieBreakers.get(0));
+            case TWO_PAIR:
+                return tieBreakers.size() >= 2
+                        && !holeContainsRank(holeCards, tieBreakers.get(0))
+                        && !holeContainsRank(holeCards, tieBreakers.get(1));
+            case THREE_OF_A_KIND:
+                return !tieBreakers.isEmpty() && !holeContainsRank(holeCards, tieBreakers.get(0));
+            default:
+                if (board.size() >= 5) {
+                    HandValue boardOnly = handEvaluator.evaluateBest(board);
+                    return boardOnly.compareTo(bestValue) >= 0;
+                }
+                return false;
+        }
+    }
+
+    private boolean holeContainsRank(List<Card> holeCards, int rankValue) {
+        for (Card c : holeCards) {
+            if (c.getRank().getValue() == rankValue) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String boardOnlyRankName(HandRank handRank, String baseRankName) {
+        switch (handRank) {
+            case ONE_PAIR: return "Board Pair (High Card)";
+            case TWO_PAIR: return "Board Two Pair (High Card)";
+            case THREE_OF_A_KIND: return "Board Trips (High Card)";
+            default: return baseRankName + " (Playing Board)";
         }
     }
 

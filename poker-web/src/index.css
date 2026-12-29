@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg-canvas: #070b0f;
   --bg-ambient:
     radial-gradient(ellipse 64% 46% at 50% 16%, rgba(28, 142, 100, 0.44) 0%, rgba(18, 92, 66, 0.26) 36%, rgba(10, 44, 34, 0.12) 60%, transparent 78%),
@@ -60,6 +61,16 @@ html, body, #root {
 
 button {
   font-family: inherit;
+}
+
+select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #151e29;
+  color: #f1f5f9;
 }
 
 .tabular {

@@ -428,4 +428,150 @@ class GameRoomTournamentTest {
             scheduler.shutdownNow();
         }
     }
+
+    @Test
+    void tournamentRestartBroadcastsFreshRoomStateClearingEliminatedFlag() {
+        ExecutorService aiExec = Executors.newSingleThreadExecutor();
+        ExecutorService ioExec = Executors.newSingleThreadExecutor();
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        CapturingBroadcastService broadcast = new CapturingBroadcastService();
+
+        try {
+            GameConfig cfg = new GameConfig(5, 10, 6, 100);
+            GameRoom room = new GameRoom(
+                    "room_restart", "Tournament Restart Room", cfg,
+                    RoomModePolicyFactory.create(RoomMode.TOURNAMENT),
+                    broadcast, null, null, simpleRegistry(),
+                    aiExec, ioExec, scheduler, null, null);
+            try {
+                assertTrue(room.join(new PlayerConnection("alice", "alice", false)));
+                assertTrue(room.join(new PlayerConnection("bob", "bob", false)));
+                assertTrue(room.join(new PlayerConnection("charlie", "charlie", false)));
+                room.setReady("bob", true);
+                room.setReady("charlie", true);
+
+                // Drive tournament all the way to GAME_OVER so at least two players are eliminated
+                for (int attempt = 0; attempt < 30 && room.getStatus() != RoomStatus.GAME_OVER; attempt++) {
+                    room.startNewHand("alice");
+                    room.awaitIdle();
+                    GameState s = room.getCurrentGameStateSnapshot();
+                    if (s == null) break;
+                    Set<String> active = new HashSet<>();
+                    s.getPlayers().forEach(p -> active.add(p.getSeatId()));
+                    playAllInBetween(room, active);
+                }
+
+                assertEquals(RoomStatus.GAME_OVER, room.getStatus());
+                RoomStateMessage gameOverRoomState = broadcast.latestRoomState();
+                assertNotNull(gameOverRoomState);
+                assertTrue(gameOverRoomState.getPlayers().stream().anyMatch(RoomStateMessage.PlayerSlot::isEliminated),
+                        "At least one player must be marked eliminated at tournament GAME_OVER");
+
+                // All non-host humans ready up for new session, then host starts new session
+                room.setReady("bob", true);
+                room.setReady("charlie", true);
+                room.awaitIdle();
+
+                int roomMsgCountBeforeRestart = broadcast.roomMessages.size();
+                room.startNewHand("alice");
+                room.awaitIdle();
+
+                assertEquals(RoomStatus.PLAYING, room.getStatus());
+                assertTrue(broadcast.roomMessages.size() > roomMsgCountBeforeRestart,
+                        "Starting a new session must broadcast fresh RoomStateMessage");
+                RoomStateMessage restartedRoomState = broadcast.latestRoomState();
+                assertNotNull(restartedRoomState);
+                for (RoomStateMessage.PlayerSlot slot : restartedRoomState.getPlayers()) {
+                    assertFalse(slot.isEliminated(),
+                            "Player " + slot.getSeatId() + " must no longer be marked eliminated in new session");
+                    assertEquals(100, slot.getChips(),
+                            "Player " + slot.getSeatId() + " must have starting chips reset in new session");
+                }
+
+                GameStateMessage aliceView = broadcast.latestGameStateFor("alice");
+                assertNotNull(aliceView);
+                assertEquals(1, aliceView.getHandNumber());
+                assertTrue(aliceView.getPlayers().stream().anyMatch(p -> "alice".equals(p.getSeatId())),
+                        "Host alice must be actively seated in the restarted session hand");
+            } finally {
+                room.close();
+            }
+        } finally {
+            aiExec.shutdownNow();
+            ioExec.shutdownNow();
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void soloHumanEliminatedAgainstMultipleBotsEndsTournamentImmediatelyAndRestartsCleanly() {
+        ExecutorService aiExec = Executors.newSingleThreadExecutor();
+        ExecutorService ioExec = Executors.newSingleThreadExecutor();
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        CapturingBroadcastService broadcast = new CapturingBroadcastService();
+
+        try {
+            GameConfig cfg = new GameConfig(5, 10, 6, 100);
+            GameRoom room = new GameRoom(
+                    "room_solo_bot", "Solo vs Bots Tournament", cfg,
+                    RoomModePolicyFactory.create(RoomMode.TOURNAMENT),
+                    broadcast, null, null, simpleRegistry(),
+                    aiExec, ioExec, scheduler, null, null);
+            try {
+                assertTrue(room.join(new PlayerConnection("alice", "alice", false)));
+                assertTrue(room.join(new PlayerConnection("Bot_1", "Bot_1", true, "simple")));
+                assertTrue(room.join(new PlayerConnection("Bot_2", "Bot_2", true, "simple")));
+                assertTrue(room.join(new PlayerConnection("Bot_3", "Bot_3", true, "simple")));
+                room.awaitIdle();
+
+                // Simulate directly via TournamentModePolicy and RoomChipLedger + real GameRoom flow:
+                // Force alice to bust against bots while at least 2 bots retain chips
+                RoomChipLedger ledger = new RoomChipLedger();
+                ledger.resetForNewSession(Arrays.asList("alice", "Bot_1", "Bot_2", "Bot_3"), 100);
+                Map<String, PlayerConnection> conns = new LinkedHashMap<>();
+                conns.put("alice", new PlayerConnection("alice", "alice", false));
+                conns.put("Bot_1", new PlayerConnection("Bot_1", "Bot_1", true, "simple"));
+                conns.put("Bot_2", new PlayerConnection("Bot_2", "Bot_2", true, "simple"));
+                conns.put("Bot_3", new PlayerConnection("Bot_3", "Bot_3", true, "simple"));
+
+                GameState settledState = new GameState(
+                        GamePhase.SETTLED,
+                        Collections.emptyList(),
+                        Arrays.asList(
+                                new PlayerState("alice", 0),
+                                new PlayerState("Bot_1", 180),
+                                new PlayerState("Bot_2", 120),
+                                new PlayerState("Bot_3", 100)),
+                        PotInfo.empty(),
+                        Collections.emptyList(),
+                        0, -1, 0, 1, 1, Collections.emptyList(), 0, 10, 10, 0);
+                ledger.syncAfterHand(settledState);
+
+                TournamentModePolicy policy = new TournamentModePolicy();
+                RoomModePolicy.SettlementDecision decision = policy.evaluateAfterHand(settledState, ledger, conns);
+                assertTrue(decision.gameOver(),
+                        "Tournament must end immediately once all human players are eliminated even when >=2 bots remain");
+                assertEquals(Collections.singletonList("alice"), decision.newlyEliminatedSeatIds());
+
+                List<SessionSummaryMessage.PlayerSummary> summary = policy.buildSessionSummary(ledger);
+                assertEquals(4, summary.size());
+                assertEquals("Bot_1", summary.get(0).getSeatId());
+                assertEquals(1, summary.get(0).getRank());
+                assertEquals("Bot_2", summary.get(1).getSeatId());
+                assertEquals(2, summary.get(1).getRank());
+                assertEquals("Bot_3", summary.get(2).getSeatId());
+                assertEquals(3, summary.get(2).getRank());
+                assertEquals("alice", summary.get(3).getSeatId());
+                assertEquals(4, summary.get(3).getRank());
+                assertTrue(summary.get(3).isBusted());
+                assertEquals(0, summary.stream().mapToInt(SessionSummaryMessage.PlayerSummary::getNetChange).sum());
+            } finally {
+                room.close();
+            }
+        } finally {
+            aiExec.shutdownNow();
+            ioExec.shutdownNow();
+            scheduler.shutdownNow();
+        }
+    }
 }

@@ -41,12 +41,18 @@
   padding: 10px 12px;
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #ecf0f1;
+  background: #26313a;
+  color: #f1f5f9;
   font-size: 14px;
   width: 100%;
   box-sizing: border-box;
   min-width: 0;
+  color-scheme: dark;
+}
+
+.input option {
+  background: #1e272e;
+  color: #f1f5f9;
 }
 
 .input:focus {
