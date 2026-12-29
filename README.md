@@ -465,8 +465,12 @@ See [docs/api/server-api.md](docs/api/server-api.md) for the full WebSocket API 
 
 - [x] Advanced agent strategies -- Monte Carlo, IS-MCTS, MCCFR GTO blueprint & headless `AgentArena`
 - [x] Runtime upgrade (JDK 21 + Spring Boot 3.4 + `sealed Action` + optional Virtual Threads, ADR-008)
-- [ ] Multi-model A/B testing -- compare LLM performance at the table
 - [x] Lightweight Actor concurrency model (`VirtualThreadRoomActor`, ADR-010, [5-way benchmark](docs/benchmarks/actor-concurrency-comparison.md)) & observability (Actuator + Micrometer Prometheus + VT Semaphore backpressure, ADR-009)
+
+### Future Outlook (To Be Continued)
+
+- [ ] Multi-instance horizontal scaling -- distributed room routing, session stickiness, and fault recovery beyond single-node in-memory actors
+- [ ] Deeper poker AI research -- larger-scale CFR / real-time subgame solving, and hybrid LLM coaching grounded in exact solver EV analysis
 
 ## License
 
