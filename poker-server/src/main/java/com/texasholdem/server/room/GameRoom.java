@@ -59,6 +59,7 @@ public class GameRoom {
     private Map<String, Integer> sessionStartingChips = new LinkedHashMap<>();
     private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
+    private long turnSequence = 0;
     private ScheduledFuture<?> pendingTurnTask;
     private CompletableFuture<Void> lastIoTask = CompletableFuture.completedFuture(null);
 
@@ -288,6 +289,8 @@ public class GameRoom {
             }
 
             if (status == RoomStatus.GAME_OVER) {
+                scheduleSessionEnded(sessionId);
+                sessionId = null;
                 status = RoomStatus.WAITING;
                 handNumber = 0;
                 dealerPosition = 0;
@@ -394,8 +397,10 @@ public class GameRoom {
         }
 
         if (currentGameState.getPhase() == GamePhase.SETTLED) {
+            turnSequence++;
             handleSettled();
         } else {
+            turnSequence++;
             broadcastGameState();
             handleCurrentPlayer();
         }
@@ -414,10 +419,11 @@ public class GameRoom {
     public HintResult getHint(String userId) {
         HintSnapshot hs = actor.ask(() -> {
             if (currentGameState == null) return null;
-            PlayerState self = currentGameState.getPlayers().stream()
+            GameState sanitized = GameStateSanitizer.sanitize(currentGameState, userId);
+            PlayerState self = sanitized.getPlayers().stream()
                     .filter(p -> p.getSeatId().equals(userId))
                     .findFirst().orElse(null);
-            return self != null ? new HintSnapshot(currentGameState, self) : null;
+            return self != null ? new HintSnapshot(sanitized, self) : null;
         }, null);
         if (hs == null) {
             return null;
@@ -439,33 +445,41 @@ public class GameRoom {
         final Map<String, PlayerConnection> connectionsSnapshot = new LinkedHashMap<>(connections);
 
         for (PlayerState p : settledSnapshot.getPlayers()) {
-            playerChips.put(p.getSeatId(), p.getChips());
+            if (connections.containsKey(p.getSeatId())) {
+                playerChips.put(p.getSeatId(), p.getChips());
+            }
             finalChips.put(p.getSeatId(), p.getChips());
         }
 
-        // Perform replay disk write and MongoDB stats persistence outside lock in per-room order
-        lastIoTask = lastIoTask.thenRunAsync(() -> {
-            long ioStart = System.nanoTime();
-            boolean ioSuccess = true;
-            if (replayRecorder != null) {
-                try {
-                    replayRecorder.onHandCompleted(handSessionId, settledHandNumber, settledSnapshot, finalChips, settledPot);
-                } catch (Exception e) {
-                    ioSuccess = false;
-                    log.warn("Failed to record hand replay: {}", e.getMessage());
+        // Perform replay disk write and MongoDB stats persistence outside actor in per-room order
+        try {
+            lastIoTask = lastIoTask.thenRunAsync(() -> {
+                long ioStart = System.nanoTime();
+                boolean ioSuccess = true;
+                if (replayRecorder != null) {
+                    try {
+                        replayRecorder.onHandCompleted(handSessionId, settledHandNumber, settledSnapshot, finalChips, settledPot);
+                    } catch (Exception e) {
+                        ioSuccess = false;
+                        log.warn("Failed to record hand replay: {}", e.getMessage());
+                    }
                 }
-            }
-            if (statsService != null) {
-                try {
-                    statsService.processHand(handSessionId, settledHandNumber, settledSnapshot,
-                            connectionsSnapshot, startingSnapshot);
-                } catch (Exception e) {
-                    ioSuccess = false;
-                    log.warn("Failed to process player stats: {}", e.getMessage());
+                if (statsService != null) {
+                    try {
+                        statsService.processHand(handSessionId, settledHandNumber, settledSnapshot,
+                                connectionsSnapshot, startingSnapshot);
+                    } catch (Exception e) {
+                        ioSuccess = false;
+                        log.warn("Failed to process player stats: {}", e.getMessage());
+                    }
                 }
-            }
-            metrics.recordSettlementIo(ioSuccess, System.nanoTime() - ioStart);
-        }, ioExecutor);
+                metrics.recordSettlementIo(ioSuccess, System.nanoTime() - ioStart);
+            }, ioExecutor);
+        } catch (RejectedExecutionException e) {
+            metrics.recordSettlementIo(false, 0L);
+            log.warn("Settlement I/O rejected for room {} hand {} (ioExecutor saturated): {}",
+                    roomId, settledHandNumber, e.getMessage());
+        }
 
         broadcastGameState();
         broadcastGameResult();
@@ -606,6 +620,7 @@ public class GameRoom {
 
         final String seatId = current.getSeatId();
         final int expectedHand = handNumber;
+        final long expectedTurnSeq = ++turnSequence;
         final GameState stateSnapshot = currentGameState;
         PlayerConnection conn = connections.get(seatId);
 
@@ -623,41 +638,48 @@ public class GameRoom {
             final PlayerState sanitizedSelf = sanitizedSnapshot.getPlayers().stream()
                     .filter(p -> p.getSeatId().equals(seatId))
                     .findFirst().orElse(current);
-            pendingTurnTask = turnScheduler.schedule(() -> aiExecutor.submit(() -> {
-                long startNanos = System.nanoTime();
-                AgentDecision decision = null;
-                Action chosenAction = null;
-                boolean fallback = false;
+            pendingTurnTask = turnScheduler.schedule(() -> {
                 try {
-                    decision = agent.decideWithMeta(scopedGameId, sanitizedSnapshot, sanitizedSelf);
-                    chosenAction = decision != null ? decision.getAction() : null;
-                } catch (Exception e) {
-                    fallback = true;
-                    log.warn("AI agent {} failed in room {} hand {}: {}",
-                            seatId, roomId, expectedHand, e.getMessage());
+                    aiExecutor.submit(() -> {
+                        long startNanos = System.nanoTime();
+                        AgentDecision decision = null;
+                        Action chosenAction = null;
+                        boolean fallback = false;
+                        try {
+                            decision = agent.decideWithMeta(scopedGameId, sanitizedSnapshot, sanitizedSelf);
+                            chosenAction = decision != null ? decision.getAction() : null;
+                        } catch (Exception e) {
+                            fallback = true;
+                            log.warn("AI agent {} failed in room {} hand {}: {}",
+                                    seatId, roomId, expectedHand, e.getMessage());
+                        }
+                        if (chosenAction == null) {
+                            fallback = true;
+                            chosenAction = safeFallbackAction(stateSnapshot, current);
+                            decision = null;
+                        } else if (decision != null && decision.getExecutionPath() != null
+                                && decision.getExecutionPath().contains("fallback")) {
+                            fallback = true;
+                        }
+                        metrics.recordAiDecision(requestedAgentType, fallback, System.nanoTime() - startNanos);
+                        applyActionIfCurrent(expectedHand, expectedTurnSeq, seatId, chosenAction, decision);
+                    });
+                } catch (RejectedExecutionException e) {
+                    log.warn("AI executor saturated for room {} hand {} seat {}; applying safe fallback",
+                            roomId, expectedHand, seatId);
+                    metrics.recordAiDecision(requestedAgentType, true, 0L);
+                    applyActionIfCurrent(expectedHand, expectedTurnSeq, seatId,
+                            safeFallbackAction(stateSnapshot, current), null);
                 }
-                if (chosenAction == null) {
-                    fallback = true;
-                    chosenAction = safeFallbackAction(stateSnapshot, current);
-                    decision = null;
-                } else if (decision != null && decision.getExecutionPath() != null
-                        && decision.getExecutionPath().contains("fallback")) {
-                    fallback = true;
-                }
-                metrics.recordAiDecision(requestedAgentType, fallback, System.nanoTime() - startNanos);
-                applyActionIfCurrent(expectedHand, seatId, chosenAction, decision);
-            }), AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
+            }, AI_THINK_DELAY_MS, TimeUnit.MILLISECONDS);
         } else {
-            ActionRequiredMessage msg = new ActionRequiredMessage();
-            msg.setGameId(roomId + "_" + handNumber);
-            msg.setSeatId(seatId);
-            msg.setTimeLimitMs((int) HUMAN_TURN_TIMEOUT_MS);
+            ActionRequiredMessage msg = buildActionRequiredMessage(stateSnapshot, current);
             broadcastService.sendToUser(seatId, "/queue/action-required", msg);
 
             pendingTurnTask = turnScheduler.schedule(() -> {
                 Action fallbackAction = safeFallbackAction(stateSnapshot, current);
                 actor.tell(() -> {
-                    if (applyActionIfCurrentInternal(expectedHand, seatId, fallbackAction, null)) {
+                    if (applyActionIfCurrentInternal(expectedHand, expectedTurnSeq, seatId, fallbackAction, null)) {
                         metrics.recordTurnTimeout();
                         log.info("Room {} hand {} player {} timed out; applying {}",
                                 roomId, expectedHand, seatId, fallbackAction.getType());
@@ -667,18 +689,57 @@ public class GameRoom {
         }
     }
 
+    private ActionRequiredMessage buildActionRequiredMessage(GameState state, PlayerState current) {
+        ActionRequiredMessage msg = new ActionRequiredMessage();
+        msg.setGameId(roomId + "_" + handNumber);
+        msg.setSeatId(current.getSeatId());
+        msg.setTimeLimitMs((int) HUMAN_TURN_TIMEOUT_MS);
+
+        int currentBet = state.getCurrentBet();
+        int toCall = Math.max(0, currentBet - current.getRoundContribution());
+        int chips = current.getChips();
+        int maxTarget = current.getRoundContribution() + chips;
+        List<String> validActions = new ArrayList<>();
+        validActions.add("FOLD");
+        if (toCall == 0) {
+            validActions.add("CHECK");
+        } else if (chips > 0) {
+            validActions.add("CALL");
+        }
+        int minAmount = 0;
+        int maxAmount = maxTarget;
+        if (currentBet == 0 && chips > 0) {
+            validActions.add("BET");
+            minAmount = Math.min(Math.max(1, state.getBigBlind()), maxTarget);
+        } else if (currentBet > 0 && chips > toCall && maxTarget > currentBet) {
+            validActions.add("RAISE");
+            int minIncrement = Math.max(1, state.getMinRaiseIncrement());
+            minAmount = Math.min(currentBet + minIncrement, maxTarget);
+        }
+        if (chips > 0) {
+            validActions.add("ALL_IN");
+        }
+        msg.setValidActions(validActions);
+        msg.setMinAmount(minAmount);
+        msg.setMaxAmount(maxAmount);
+        return msg;
+    }
+
     private Action safeFallbackAction(GameState state, PlayerState actor) {
         return (actor.getRoundContribution() == state.getCurrentBet())
                 ? new CheckAction(actor.getSeatId())
                 : new FoldAction(actor.getSeatId());
     }
 
-    private void applyActionIfCurrent(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
-        actor.tell(() -> applyActionIfCurrentInternal(expectedHand, expectedSeatId, action, aiDecision));
+    private void applyActionIfCurrent(int expectedHand, long expectedTurnSeq, String expectedSeatId,
+                                      Action action, AgentDecision aiDecision) {
+        actor.tell(() -> applyActionIfCurrentInternal(expectedHand, expectedTurnSeq, expectedSeatId, action, aiDecision));
     }
 
-    private boolean applyActionIfCurrentInternal(int expectedHand, String expectedSeatId, Action action, AgentDecision aiDecision) {
-        if (status != RoomStatus.PLAYING || currentGameState == null || handNumber != expectedHand) {
+    private boolean applyActionIfCurrentInternal(int expectedHand, long expectedTurnSeq, String expectedSeatId,
+                                                 Action action, AgentDecision aiDecision) {
+        if (status != RoomStatus.PLAYING || currentGameState == null
+                || handNumber != expectedHand || turnSequence != expectedTurnSeq) {
             return false;
         }
         PlayerState current = currentGameState.getCurrentPlayer();
@@ -687,6 +748,23 @@ public class GameRoom {
         }
         applyActionInternal(expectedSeatId, action, aiDecision);
         return true;
+    }
+
+    private void scheduleSessionEnded(String finishedSessionId) {
+        if (replayRecorder == null || finishedSessionId == null) {
+            return;
+        }
+        try {
+            lastIoTask = lastIoTask.thenRunAsync(() -> {
+                try {
+                    replayRecorder.onSessionEnded(finishedSessionId);
+                } catch (Exception e) {
+                    log.warn("Failed to finalize replay session {}: {}", finishedSessionId, e.getMessage());
+                }
+            }, ioExecutor);
+        } catch (RejectedExecutionException e) {
+            log.warn("Failed to schedule replay session end {}: {}", finishedSessionId, e.getMessage());
+        }
     }
 
     private void cancelPendingTurnTask() {
@@ -705,7 +783,10 @@ public class GameRoom {
             if (status == RoomStatus.CLOSED) {
                 return null;
             }
+            turnSequence++;
             cancelPendingTurnTask();
+            scheduleSessionEnded(sessionId);
+            sessionId = null;
             connections.clear();
             playerCountSnapshot = 0;
             status = RoomStatus.CLOSED;

@@ -6,12 +6,19 @@ import com.texasholdem.ai.CandidateAction;
 import com.texasholdem.ai.SimpleHoldemAgent;
 import com.texasholdem.core.engine.GameEngine;
 import com.texasholdem.core.model.Action;
+import com.texasholdem.core.model.ActionType;
+import com.texasholdem.core.model.Card;
 import com.texasholdem.core.model.GameConfig;
+import com.texasholdem.core.model.GamePhase;
 import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
+import com.texasholdem.core.model.PotInfo;
+import com.texasholdem.core.model.Rank;
+import com.texasholdem.core.model.Suit;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
@@ -97,5 +104,33 @@ class PureAlgorithmsTest {
             GameState next = engine.applyAction(rawState, decision.getAction());
             assertNotNull(next);
         }
+    }
+
+    @Test
+    void mccfrTrainerCoversBothIpAndOopPositions() {
+        MccfrBlueprint bp = new MccfrTrainer().train(2000, 42L);
+        int ipHits = 0;
+        int oopHits = 0;
+        for (int b = 0; b < MccfrAbstraction.NUM_BUCKETS; b++) {
+            if (bp.getVisits("P|IP|b" + b) > 0) ipHits++;
+            if (bp.getVisits("P|OOP|b" + b) > 0) oopHits++;
+        }
+        assertTrue(ipHits > 0, "Expected IP infosets to be trained");
+        assertTrue(oopHits > 0, "Expected OOP infosets to be trained");
+    }
+
+    @Test
+    void simpleHoldemAgentFoldsTrashWhenShortStacked() {
+        PlayerState hero = new PlayerState("hero", 20)
+                .resetForNewHand(Arrays.asList(new Card(Rank.SEVEN, Suit.CLUBS), new Card(Rank.TWO, Suit.DIAMONDS)));
+        PlayerState villain = new PlayerState("villain", 200)
+                .resetForNewHand(Arrays.asList(new Card(Rank.ACE, Suit.SPADES), new Card(Rank.ACE, Suit.HEARTS)));
+        GameState state = new GameState(
+                GamePhase.PRE_FLOP, Collections.<Card>emptyList(),
+                Arrays.asList(hero, villain), PotInfo.empty(), Collections.<Action>emptyList(),
+                1, 0, 50, 1, 1, Collections.<Card>emptyList(), 0, 10, 10);
+
+        Action action = new SimpleHoldemAgent().decide(state, hero);
+        assertEquals(ActionType.FOLD, action.getType());
     }
 }

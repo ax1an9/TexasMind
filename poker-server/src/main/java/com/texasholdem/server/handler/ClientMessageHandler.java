@@ -9,6 +9,9 @@ import com.texasholdem.server.service.BroadcastService;
 import com.texasholdem.server.session.PlayerConnection;
 import com.texasholdem.server.stats.PlayerProfile;
 import com.texasholdem.server.stats.PlayerStatsService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.stereotype.Controller;
 
@@ -19,6 +22,10 @@ import java.util.stream.Collectors;
 
 @Controller
 public class ClientMessageHandler {
+    private static final Logger log = LoggerFactory.getLogger(ClientMessageHandler.class);
+    private static final int MAX_ROOM_PLAYERS = 9;
+    private static final int MAX_ROOM_NAME_LEN = 64;
+
     private final RoomManager roomManager;
     private final BroadcastService broadcastService;
     private final PlayerStatsService statsService;
@@ -30,6 +37,15 @@ public class ClientMessageHandler {
         this.statsService = statsService;
     }
 
+    @MessageExceptionHandler
+    public void handleException(Exception ex, Principal principal) {
+        log.warn("Unhandled STOMP error for {}: {}", principal != null ? principal.getName() : "anonymous", ex.getMessage());
+        if (principal != null) {
+            broadcastService.sendToUser(principal.getName(), "/queue/error",
+                    new ErrorMessage("Invalid request: " + ex.getMessage(), "BAD_REQUEST"));
+        }
+    }
+
     @MessageMapping("/lobby/rooms")
     public void requestRoomList(Principal principal) {
         broadcastService.sendToUser(principal.getName(), "/queue/room-list",
@@ -39,13 +55,29 @@ public class ClientMessageHandler {
     @MessageMapping("/room/create")
     public void createRoom(CreateRoomRequest request, Principal principal) {
         String userId = principal.getName();
-        GameRoom room = roomManager.createRoom(
-                request.getRoomName(),
-                request.getMaxPlayers(),
-                request.getSmallBlind(),
-                request.getBigBlind(),
-                request.getStartingChips()
-        );
+        if (request == null) {
+            broadcastService.sendToUser(userId, "/queue/error",
+                    new ErrorMessage("Invalid room configuration", "INVALID_ROOM_CONFIG"));
+            return;
+        }
+        String rawName = request.getRoomName() != null ? request.getRoomName().trim() : "";
+        String roomName = rawName.isEmpty() ? (userId + "'s Table")
+                : (rawName.length() > MAX_ROOM_NAME_LEN ? rawName.substring(0, MAX_ROOM_NAME_LEN) : rawName);
+        int maxPlayers = request.getMaxPlayers();
+        int smallBlind = request.getSmallBlind();
+        int bigBlind = request.getBigBlind();
+        int startingChips = request.getStartingChips();
+        if (maxPlayers < 2 || maxPlayers > MAX_ROOM_PLAYERS
+                || smallBlind <= 0 || bigBlind < smallBlind
+                || startingChips < bigBlind || startingChips > GameConfig.MAX_STARTING_CHIPS) {
+            broadcastService.sendToUser(userId, "/queue/error",
+                    new ErrorMessage("Invalid room configuration", "INVALID_ROOM_CONFIG"));
+            return;
+        }
+
+        leaveExistingRoomIfAny(userId, null);
+
+        GameRoom room = roomManager.createRoom(roomName, maxPlayers, smallBlind, bigBlind, startingChips);
 
         room.join(new PlayerConnection(userId, userId, false));
         roomManager.registerUserRoom(userId, room.getRoomId());
@@ -59,20 +91,28 @@ public class ClientMessageHandler {
     @MessageMapping("/room/state")
     public void requestRoomState(JoinRoomRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
-        if (room == null) return;
+        if (room == null || !room.getPlayerIds().contains(userId)) return;
         room.sendRoomStateToUser(userId);
     }
 
     @MessageMapping("/room/join")
     public void joinRoom(JoinRoomRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) {
+            broadcastService.sendToUser(userId, "/queue/error",
+                    new ErrorMessage("Room not found", "ROOM_NOT_FOUND"));
+            return;
+        }
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) {
             broadcastService.sendToUser(userId, "/queue/error",
                     new ErrorMessage("Room not found", "ROOM_NOT_FOUND"));
             return;
         }
+
+        leaveExistingRoomIfAny(userId, room.getRoomId());
 
         boolean joined = room.join(new PlayerConnection(userId, userId, false));
         if (!joined) {
@@ -86,9 +126,21 @@ public class ClientMessageHandler {
         room.sendRoomStateToUser(userId);
     }
 
+    private void leaveExistingRoomIfAny(String userId, String targetRoomId) {
+        String existingRoomId = roomManager.getUserRoomId(userId);
+        if (existingRoomId != null && !existingRoomId.equals(targetRoomId)) {
+            GameRoom existing = roomManager.getRoom(existingRoomId);
+            if (existing != null) {
+                existing.removePlayer(userId);
+            }
+            roomManager.unregisterUserRoom(userId, existingRoomId);
+        }
+    }
+
     @MessageMapping("/room/leave")
     public void leaveRoom(LeaveRoomRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
 
@@ -100,6 +152,7 @@ public class ClientMessageHandler {
     @MessageMapping("/room/ready")
     public void setReady(ReadyRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
         room.setReady(userId, true);
@@ -108,6 +161,7 @@ public class ClientMessageHandler {
     @MessageMapping("/room/unready")
     public void setUnready(ReadyRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
         room.setReady(userId, false);
@@ -116,6 +170,7 @@ public class ClientMessageHandler {
     @MessageMapping("/room/add-bot")
     public void addBot(AddBotRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
         room.addBot(userId, request.getAgentType());
@@ -124,6 +179,7 @@ public class ClientMessageHandler {
     @MessageMapping("/room/remove-bot")
     public void removeBot(RemoveBotRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
         room.removeBot(userId, request.getBotId());
@@ -132,6 +188,7 @@ public class ClientMessageHandler {
     @MessageMapping("/room/start")
     public void startGame(JoinRoomRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
         room.startNewHand(userId);
@@ -140,6 +197,7 @@ public class ClientMessageHandler {
     @MessageMapping("/game/action")
     public void playerAction(PlayerActionRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
 
@@ -156,6 +214,7 @@ public class ClientMessageHandler {
     @MessageMapping("/game/hint")
     public void requestHint(HintRequest request, Principal principal) {
         String userId = principal.getName();
+        if (request == null || request.getRoomId() == null) return;
         GameRoom room = roomManager.getRoom(request.getRoomId());
         if (room == null) return;
 
@@ -182,8 +241,16 @@ public class ClientMessageHandler {
     @MessageMapping("/player/stats")
     public void requestPlayerStats(PlayerStatsRequest request, Principal principal) {
         String userId = principal.getName();
-        String targetId = request.getPlayerId() != null ? request.getPlayerId() : userId;
-        PlayerProfile profile = statsService.getProfile(targetId);
+        String targetId = (request != null && request.getPlayerId() != null) ? request.getPlayerId() : userId;
+        PlayerProfile profile;
+        try {
+            profile = statsService.getProfile(targetId);
+        } catch (Exception e) {
+            log.warn("Failed to load stats profile for {}: {}", targetId, e.getMessage());
+            broadcastService.sendToUser(userId, "/queue/error",
+                    new ErrorMessage("Stats service unavailable", "STATS_UNAVAILABLE"));
+            return;
+        }
         if (profile == null) {
             broadcastService.sendToUser(userId, "/queue/error",
                     new ErrorMessage("Player not found", "PLAYER_NOT_FOUND"));
@@ -197,7 +264,7 @@ public class ClientMessageHandler {
         msg.setRecentHands(profile.getRecent().getHandsPlayed());
         msg.setSessionHands(profile.getCurrentSession().getHandsPlayed());
 
-        PlayerProfile.StatsWindow selectedWindow = selectWindow(profile, request.getWindow());
+        PlayerProfile.StatsWindow selectedWindow = selectWindow(profile, request != null ? request.getWindow() : null);
 
         Map<String, Double> publicStats = new HashMap<>();
         publicStats.put("vpip", selectedWindow.getVpip().getValue());
@@ -205,13 +272,15 @@ public class ClientMessageHandler {
         publicStats.put("handsPlayed", (double) selectedWindow.getHandsPlayed());
         msg.setPublicStats(publicStats);
 
-        Map<String, Double> privateStats = new HashMap<>();
-        privateStats.put("threeBet", selectedWindow.getThreeBet().getValue());
-        privateStats.put("af", selectedWindow.getAf().getValue());
-        privateStats.put("wtsd", selectedWindow.getWtsd().getValue());
-        privateStats.put("wsd", selectedWindow.getWsd().getValue());
-        privateStats.put("foldToCbet", selectedWindow.getFoldToCbet().getValue());
-        msg.setPrivateStats(privateStats);
+        if (userId.equals(targetId)) {
+            Map<String, Double> privateStats = new HashMap<>();
+            privateStats.put("threeBet", selectedWindow.getThreeBet().getValue());
+            privateStats.put("af", selectedWindow.getAf().getValue());
+            privateStats.put("wtsd", selectedWindow.getWtsd().getValue());
+            privateStats.put("wsd", selectedWindow.getWsd().getValue());
+            privateStats.put("foldToCbet", selectedWindow.getFoldToCbet().getValue());
+            msg.setPrivateStats(privateStats);
+        }
 
         broadcastService.sendToUser(userId, "/queue/player-stats", msg);
     }
@@ -219,8 +288,14 @@ public class ClientMessageHandler {
     @MessageMapping("/player/style")
     public void requestPlayerStyle(PlayerStatsRequest request, Principal principal) {
         String userId = principal.getName();
-        String targetId = request.getPlayerId() != null ? request.getPlayerId() : userId;
-        PlayerProfile profile = statsService.getProfile(targetId);
+        String targetId = (request != null && request.getPlayerId() != null) ? request.getPlayerId() : userId;
+        PlayerProfile profile;
+        try {
+            profile = statsService.getProfile(targetId);
+        } catch (Exception e) {
+            log.warn("Failed to load player style for {}: {}", targetId, e.getMessage());
+            return;
+        }
         if (profile == null) return;
 
         double vpip = profile.getAllTime().getVpip().getValue();
@@ -260,6 +335,9 @@ public class ClientMessageHandler {
     }
 
     private Action createAction(String playerId, String actionType, int amount) {
+        if (actionType == null) {
+            return null;
+        }
         switch (actionType.toUpperCase()) {
             case "FOLD": return new FoldAction(playerId);
             case "CHECK": return new CheckAction(playerId);

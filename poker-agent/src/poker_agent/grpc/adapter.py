@@ -11,7 +11,13 @@ class ProtoAdapter:
         return ParseDict(request.model_dump(mode="json"), pb2.DecisionRequest())
 
     def action_response_from_proto(self, response: pb2.ActionResponse) -> ActionResponse:
-        return ActionResponse.model_validate(MessageToDict(response, preserving_proto_field_name=True))
+        return ActionResponse.model_validate(
+            MessageToDict(
+                response,
+                preserving_proto_field_name=True,
+                always_print_fields_with_no_presence=True,
+            )
+        )
 
     def register_request_to_proto(self, payload: dict) -> pb2.RegisterRequest:
         return ParseDict(payload, pb2.RegisterRequest())

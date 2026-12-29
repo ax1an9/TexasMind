@@ -12,13 +12,17 @@ import com.texasholdem.core.model.GameState;
 import com.texasholdem.core.model.PlayerState;
 import com.texasholdem.core.model.PotInfo;
 import com.texasholdem.core.model.RaiseAction;
+import com.texasholdem.core.model.Rank;
+import com.texasholdem.core.model.Suit;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameEngineTest {
     @Test
@@ -123,6 +127,31 @@ class GameEngineTest {
         GameState state = engine.startNewHand(config, seats, 0, 11L, 1);
         assertEquals(GamePhase.SETTLED, state.getPhase());
         assertEquals(10, totalChips(state));
+    }
+
+    @Test
+    void cardEqualsHandlesNullAndDifferentTypes() {
+        Card aceSpades = new Card(Rank.ACE, Suit.SPADES);
+        assertFalse(aceSpades.equals(null));
+        assertFalse(aceSpades.equals("AS"));
+        assertTrue(aceSpades.equals(new Card(Rank.ACE, Suit.SPADES)));
+    }
+
+    @Test
+    void rejectsZeroChipSeatsAndOutOfBoundsConfig() {
+        GameEngine engine = new GameEngine();
+        GameConfig config = new GameConfig(5, 10, 6, 100);
+        List<PlayerState> seats = Arrays.asList(
+                new PlayerState("p1", 100),
+                new PlayerState("p2", 100),
+                new PlayerState("p3", 0));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> engine.startNewHand(config, seats, 0, 7L, 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GameConfig(20, 10, 6, 100));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GameConfig(5, 10, 24, 100));
     }
 
     private int totalChips(GameState state) {

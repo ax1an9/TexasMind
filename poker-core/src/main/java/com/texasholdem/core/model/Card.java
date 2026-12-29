@@ -67,8 +67,9 @@ public final class Card {
         if (this == other) {
             return true;
         }
-        if (other == null || getClass() != other.getClass())
-            ;
+        if (other == null || getClass() != other.getClass()) {
+            return false;
+        }
         Card card = (Card) other;
         return rank == card.rank && suit == card.suit;
     }

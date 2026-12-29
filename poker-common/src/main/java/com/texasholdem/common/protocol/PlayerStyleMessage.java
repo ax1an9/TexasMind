@@ -12,4 +12,8 @@ public class PlayerStyleMessage extends ServerMessage {
     private double confidence;
     private String tightness;
     private String aggressiveness;
+
+    public PlayerStyleMessage() {
+        super("PLAYER_STYLE");
+    }
 }

@@ -99,3 +99,82 @@ def test_all_tools_expose_langchain_args_schema_and_invoke() -> None:
         )
     )
     assert opp_filtered["summary"] == "aggressive"
+
+
+def test_postflop_straight_flush_requires_same_suit_and_full_house_detected() -> None:
+    tool = HandEvaluationTool()
+    # Non-suited straight + separate 5-card flush is a flush (0.82), NOT straight flush (0.98)
+    flush_and_offsuit_straight = json.loads(
+        tool.run(
+            hole_cards=[
+                {"rank": "A", "suit": "S"},
+                {"rank": "9", "suit": "H"},
+            ],
+            board=[
+                {"rank": "K", "suit": "S"},
+                {"rank": "Q", "suit": "S"},
+                {"rank": "J", "suit": "S"},
+                {"rank": "T", "suit": "S"},
+                {"rank": "8", "suit": "D"},
+            ],
+        )
+    )
+    # Royal flush in spades (AKQJT all spades) IS a straight flush
+    assert flush_and_offsuit_straight["strength"] == 0.98
+
+    non_sf = json.loads(
+        tool.run(
+            hole_cards=[
+                {"rank": "9", "suit": "H"},
+                {"rank": "5", "suit": "S"},
+            ],
+            board=[
+                {"rank": "A", "suit": "S"},
+                {"rank": "K", "suit": "S"},
+                {"rank": "8", "suit": "S"},
+                {"rank": "7", "suit": "S"},
+                {"rank": "6", "suit": "D"},
+            ],
+        )
+    )
+    assert non_sf["strength"] == 0.82
+
+    # Pocket AA on K-K-K-7-2 is a Full House (0.90)
+    full_house = json.loads(
+        tool.run(
+            hole_cards=[{"rank": "ACE", "suit": "SPADES"}, {"rank": "ACE", "suit": "HEARTS"}],
+            board=[
+                {"rank": "KING", "suit": "SPADES"},
+                {"rank": "KING", "suit": "HEARTS"},
+                {"rank": "KING", "suit": "DIAMONDS"},
+                {"rank": "SEVEN", "suit": "CLUBS"},
+                {"rank": "TWO", "suit": "CLUBS"},
+            ],
+        )
+    )
+    assert full_house["strength"] == 0.90
+
+
+def test_heuristic_calls_all_in_with_aces_when_short_stacked() -> None:
+    from poker_agent.agent.react_agent import PokerReactAgent
+    from poker_agent.config.schema import AgentConfig
+
+    agent = PokerReactAgent(AgentConfig())
+    legal = [
+        LegalAction(type=ActionType.FOLD, min_amount=0, max_amount=0, is_available=True),
+        LegalAction(type=ActionType.ALL_IN, min_amount=50, max_amount=50, is_available=True),
+    ]
+    chosen = agent._select_action(strength=0.92, required_equity=0.35, legal_actions=legal)
+    assert chosen == ActionType.ALL_IN
+
+
+def test_parser_accepts_all_in_variants() -> None:
+    parser = LegalActionParser()
+    legal = [
+        LegalAction(type=ActionType.FOLD, min_amount=0, max_amount=0, is_available=True),
+        LegalAction(type=ActionType.ALL_IN, min_amount=200, max_amount=200, is_available=True),
+    ]
+    for variant in ("Final Answer: ALL-IN", "Final Answer: ALL IN", "**Final Answer:** **ALL_IN**"):
+        res = parser.parse(f"Thought: shove with nuts\n{variant}", legal)
+        assert res.action_type == ActionType.ALL_IN
+        assert "Final Answer" not in res.reasoning

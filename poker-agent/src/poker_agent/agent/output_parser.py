@@ -5,7 +5,7 @@ import re
 from ..models import ActionResponse, ActionType, LegalAction
 
 _FINAL_ANSWER_RE = re.compile(
-    r"\*{0,2}Final\s+Answer(?:\*{0,2}\s*:|:\s*\*{0,2})\s*\*{0,2}([A-Z_]+)\*{0,2}(?:\s+\$?([\d,]+)(?:\.\d+)?)?",
+    r"\*{0,2}Final\s+Answer(?:\*{0,2}\s*:|:\s*\*{0,2})\s*\*{0,2}(ALL[\s_-]+IN|[A-Z_]+)\*{0,2}(?:\s+\$?([\d,]+)(?:\.\d+)?)?",
     re.IGNORECASE,
 )
 
@@ -24,13 +24,17 @@ class LegalActionParser:
         if not matches:
             return ActionType.CHECK, 0
         last = matches[-1]
-        action_name = last.group(1).upper()
+        action_name = re.sub(r"[\s-]+", "_", last.group(1).upper())
         raw_amount = last.group(2)
         amount = int(raw_amount.replace(",", "")) if raw_amount else 0
         return ActionType[action_name] if action_name in ActionType.__members__ else ActionType.CHECK, amount
 
     def _extract_reasoning(self, output: str) -> str:
-        thought_match = re.search(r"Thought:\s*(.+?)(?:\n\s*Final\s+Answer:|$)", output, re.IGNORECASE | re.DOTALL)
+        thought_match = re.search(
+            r"Thought:\s*(.+?)(?:\n\s*\*{0,2}Final\s+Answer\*{0,2}\s*:|$)",
+            output,
+            re.IGNORECASE | re.DOTALL,
+        )
         if thought_match:
             return thought_match.group(1).strip()[:400]
         return output.strip()[:240]

@@ -44,7 +44,7 @@ public final class MccfrTrainer {
         seats.add(new PlayerState("P1", STARTING_CHIPS));
 
         for (int i = 0; i < iters; i++) {
-            int dealer = i & 1;
+            int dealer = (i >> 1) & 1;
             GameState root = engine.startNewHand(config, seats, dealer, rng.nextLong(), i + 1);
             String traverser = (i & 1) == 0 ? "P0" : "P1";
             traverse(root, traverser, 0, root.getPhase(), fineNodes, coarseNodes, rng);

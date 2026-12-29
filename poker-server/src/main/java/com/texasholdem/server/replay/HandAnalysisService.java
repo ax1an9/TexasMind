@@ -158,10 +158,13 @@ public class HandAnalysisService {
         Action recAction = decision.getAction();
         step.setRecommendedActionType(recAction != null ? recAction.getType().name() : null);
         step.setRecommendedAmount(recAction != null ? recAction.getAmount() : 0);
-        step.setAiRecommendation(DecisionTelemetryMapper.toView(
-                actual.getSeatId(), recAction, phase, decision));
+        if (recAction != null) {
+            step.setAiRecommendation(DecisionTelemetryMapper.toView(
+                    actual.getSeatId(), recAction, phase, decision));
+        }
 
-        List<CandidateAction> candidates = decision.getCandidates();
+        List<CandidateAction> candidates = decision.getCandidates() != null
+                ? decision.getCandidates() : Collections.emptyList();
         CandidateAction bestEvCand = null;
         CandidateAction matched = findClosestCandidate(candidates, actual.getActionType(), actual.getAmount());
 
@@ -255,7 +258,7 @@ public class HandAnalysisService {
         Set<Card> usedCards = new HashSet<>();
         List<PlayerState> players = new ArrayList<>(n);
         for (String seatId : seatOrder) {
-            int chips = startingChips.getOrDefault(seatId, 1000);
+            int chips = startingChips != null ? startingChips.getOrDefault(seatId, 1000) : 1000;
             List<Card> hole = parseCards(holeCardsMap != null ? holeCardsMap.get(seatId) : null);
             usedCards.addAll(hole);
             players.add(new PlayerState(seatId, chips).resetForNewHand(hole));

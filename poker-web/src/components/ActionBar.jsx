@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styles from './ActionBar.module.css';
 
-export default function ActionBar({ gameState, onAction, disabled }) {
+export default function ActionBar({ gameState, actionRequired, userId, onAction, disabled }) {
   const { t } = useTranslation(['common', 'game']);
-  const [draftRaise, setDraftRaise] = useState({ key: '', value: 0 });
+  const [draftRaise, setDraftRaise] = useState({ key: '', value: '' });
 
   if (!gameState || disabled) {
     return (
@@ -16,23 +16,30 @@ export default function ActionBar({ gameState, onAction, disabled }) {
 
   const currentBet = gameState.currentBet || 0;
   const totalPot = gameState.pot?.totalPot || 0;
-  const self = gameState.players?.find(p => p.seatId === gameState.currentPlayerId);
+  const self = gameState.players?.find(p => p.seatId === (userId || gameState.currentPlayerId));
   const selfChips = self?.chips ?? 0;
   const selfContrib = self?.roundContribution ?? 0;
   const toCall = Math.max(0, currentBet - selfContrib);
   const canCheck = toCall === 0;
-  const maxTarget = selfContrib + selfChips;
-  const rawMinRaise = currentBet > 0 ? currentBet * 2 : 10;
-  const canRaise = selfChips > toCall && maxTarget > currentBet;
-  const minRaise = canRaise ? Math.min(rawMinRaise, maxTarget) : maxTarget;
+  const maxTarget = actionRequired?.maxAmount > 0 ? actionRequired.maxAmount : (selfContrib + selfChips);
+  const fallbackMinRaise = currentBet > 0 ? currentBet * 2 : (gameState.bigBlind || 10);
+  const serverMinRaise = actionRequired?.minAmount > 0 ? actionRequired.minAmount : fallbackMinRaise;
+  const canRaise = actionRequired?.validActions
+    ? (actionRequired.validActions.includes('BET') || actionRequired.validActions.includes('RAISE'))
+    : (selfChips > toCall && maxTarget > currentBet);
+  const minRaise = canRaise ? Math.min(serverMinRaise, maxTarget) : maxTarget;
 
-  const turnKey = `${gameState.gameId || ''}:${gameState.phase || ''}:${currentBet}`;
-  const rawValue = draftRaise.key === turnKey ? draftRaise.value : minRaise;
-  const clampedRaise = Math.min(Math.max(rawValue || minRaise, minRaise), maxTarget);
+  const turnKey = `${gameState.gameId || ''}:${gameState.phase || ''}:${currentBet}:${minRaise}`;
+  const hasDraft = draftRaise.key === turnKey;
+  const rawInputValue = hasDraft ? draftRaise.value : String(minRaise);
+  const parsedDraft = Number(rawInputValue);
+  const clampedRaise = Number.isFinite(parsedDraft) && rawInputValue !== ''
+    ? Math.min(Math.max(Math.round(parsedDraft), minRaise), maxTarget)
+    : minRaise;
 
   const setBoundedRaise = (next) => {
     const val = Math.min(Math.max(Math.round(Number(next) || minRaise), minRaise), maxTarget);
-    setDraftRaise({ key: turnKey, value: val });
+    setDraftRaise({ key: turnKey, value: String(val) });
   };
 
   const handleRaise = () => {
@@ -86,8 +93,9 @@ export default function ActionBar({ gameState, onAction, disabled }) {
             type="number"
             min={minRaise}
             max={maxTarget}
-            value={clampedRaise}
-            onChange={e => setDraftRaise({ key: turnKey, value: Number(e.target.value) || 0 })}
+            value={rawInputValue}
+            onChange={e => setDraftRaise({ key: turnKey, value: e.target.value })}
+            onBlur={() => setBoundedRaise(rawInputValue)}
             className={styles.amountInput}
           />
         </div>

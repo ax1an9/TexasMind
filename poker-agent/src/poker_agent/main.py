@@ -27,7 +27,10 @@ def main(argv: list[str] | None = None) -> int:
         config = config.model_copy(update={"mode": args.mode})
 
     if args.print_config:
-        print(config.model_dump_json(indent=2))
+        dumped = config.model_dump(mode="json")
+        if dumped.get("llm", {}).get("api_key"):
+            dumped["llm"]["api_key"] = "***REDACTED***"
+        print(json.dumps(dumped, indent=2, ensure_ascii=False))
         return 0
 
     agent = PokerReactAgent(config)

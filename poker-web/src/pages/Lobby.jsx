@@ -42,7 +42,7 @@ export default function Lobby({ onJoinRoom, onOpenProfile, onOpenReplays }) {
     });
     const unsub5 = subscribe('/user/queue/error', (msg) => {
       const data = safeParse(msg.body);
-      if (pendingJoinRef.current && data?.message) {
+      if (data?.message) {
         pendingJoinRef.current = null;
         setJoinError(data.message);
       }

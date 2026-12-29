@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useWebSocket } from '../context/WebSocketContext';
 import Card from '../components/Card';
@@ -35,7 +35,7 @@ export default function Replay({ onBack }) {
   const { t } = useTranslation(['common']);
   const { token, userId } = useWebSocket();
   const [sessions, setSessions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState(null);
   const [selectedSession, setSelectedSession] = useState(null);
   const [selectedHandNum, setSelectedHandNum] = useState(null);
@@ -46,6 +46,7 @@ export default function Replay({ onBack }) {
   const [coachType, setCoachType] = useState('monte_carlo');
   const [analysis, setAnalysis] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const analyzeReqIdRef = useRef(0);
 
   useEffect(() => {
     if (!token) return;
@@ -75,7 +76,10 @@ export default function Replay({ onBack }) {
   }, [token]);
 
   useEffect(() => {
-    if (!token || !selectedSession || !selectedHandNum) return;
+    analyzeReqIdRef.current += 1;
+    if (!token || !selectedSession || !selectedHandNum) {
+      return;
+    }
     let cancelled = false;
     fetch(`/api/replays/sessions/${encodeURIComponent(selectedSession.sessionId)}/hands/${selectedHandNum}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -87,6 +91,8 @@ export default function Replay({ onBack }) {
         setStepIndex(0);
         setPlaying(false);
         setAnalysis(null);
+        setAnalyzing(false);
+        setError(null);
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
@@ -98,8 +104,7 @@ export default function Replay({ onBack }) {
   const maxStep = actions.length;
 
   useEffect(() => {
-    if (!playing) return;
-    if (stepIndex >= maxStep) {
+    if (!playing || stepIndex >= maxStep) {
       return;
     }
     const timer = setTimeout(() => {
@@ -147,6 +152,7 @@ export default function Replay({ onBack }) {
 
   const handleAnalyzeHand = () => {
     if (!token || !selectedSession || !selectedHandNum || analyzing) return;
+    const reqId = ++analyzeReqIdRef.current;
     setAnalyzing(true);
     setError(null);
     const url = `/api/replays/sessions/${encodeURIComponent(selectedSession.sessionId)}/hands/${selectedHandNum}/analyze?agentType=${encodeURIComponent(coachType)}`;
@@ -155,6 +161,7 @@ export default function Replay({ onBack }) {
     })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((data) => {
+        if (analyzeReqIdRef.current !== reqId) return;
         setAnalysis(data);
         if (data?.steps?.length > 0 && stepIndex === 0) {
           setStepIndex(data.steps[0].stepIndex);
@@ -162,6 +169,7 @@ export default function Replay({ onBack }) {
         setAnalyzing(false);
       })
       .catch((err) => {
+        if (analyzeReqIdRef.current !== reqId) return;
         setError(err.message);
         setAnalyzing(false);
       });
@@ -218,8 +226,16 @@ export default function Replay({ onBack }) {
                   key={s.sessionId}
                   className={`${styles.sessionItem} ${selectedSession?.sessionId === s.sessionId ? styles.activeItem : ''}`}
                   onClick={() => {
+                    analyzeReqIdRef.current += 1;
+                    setAnalyzing(false);
+                    setError(null);
+                    setAnalysis(null);
+                    setPlaying(false);
+                    setStepIndex(0);
                     setSelectedSession(s);
-                    setSelectedHandNum(s.handNumbers?.[0] || null);
+                    const nextHand = s.handNumbers?.[0] || null;
+                    setSelectedHandNum(nextHand);
+                    if (!nextHand) setHand(null);
                   }}
                 >
                   <div className={styles.sessionTitle}>{s.roomId || s.sessionId}</div>
@@ -238,7 +254,14 @@ export default function Replay({ onBack }) {
                     <button
                       key={num}
                       className={`${styles.handPill} ${selectedHandNum === num ? styles.activePill : ''}`}
-                      onClick={() => setSelectedHandNum(num)}
+                      onClick={() => {
+                        analyzeReqIdRef.current += 1;
+                        setAnalyzing(false);
+                        setError(null);
+                        setAnalysis(null);
+                        setPlaying(false);
+                        setSelectedHandNum(num);
+                      }}
                     >
                       #{num}
                     </button>
@@ -312,10 +335,14 @@ export default function Replay({ onBack }) {
                 <div className={styles.controls}>
                   <button onClick={() => { setPlaying(false); setStepIndex(0); }} disabled={stepIndex === 0}>⏮</button>
                   <button onClick={() => { setPlaying(false); setStepIndex((s) => Math.max(0, s - 1)); }} disabled={stepIndex === 0}>◀</button>
-                  <button onClick={() => {
-                    if (stepIndex >= maxStep) setStepIndex(0);
-                    setPlaying((p) => !p);
-                  }}>
+                  <button
+                    disabled={maxStep === 0}
+                    onClick={() => {
+                      if (maxStep === 0) return;
+                      if (stepIndex >= maxStep) setStepIndex(0);
+                      setPlaying((p) => !p);
+                    }}
+                  >
                     {playing ? '⏸' : '▶'}
                   </button>
                   <button onClick={() => { setPlaying(false); setStepIndex((s) => Math.min(maxStep, s + 1)); }} disabled={stepIndex >= maxStep}>▶|</button>

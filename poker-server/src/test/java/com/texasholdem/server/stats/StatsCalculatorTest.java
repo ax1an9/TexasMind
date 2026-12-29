@@ -66,4 +66,34 @@ class StatsCalculatorTest {
         assertEquals(2, recent.getHandsPlayed());
         assertEquals(0.0, recent.getVpip().getValue(), 1e-6);
     }
+
+    @Test
+    void preflopFolderIsNotCountedAsFacingFlopCbet() {
+        PlayerState raiser = new PlayerState("p1", 220);
+        PlayerState caller = new PlayerState("p2", 180);
+        PlayerState folder = new PlayerState("p3", 200).fold();
+
+        Action p1Raise = new RaiseAction("p1", 20);
+        p1Raise.setPhase(GamePhase.PRE_FLOP);
+        Action p3Fold = new FoldAction("p3");
+        p3Fold.setPhase(GamePhase.PRE_FLOP);
+        Action p2Call = new CallAction("p2");
+        p2Call.setPhase(GamePhase.PRE_FLOP);
+        Action p1Cbet = new BetAction("p1", 30);
+        p1Cbet.setPhase(GamePhase.FLOP);
+        Action p2Fold = new FoldAction("p2");
+        p2Fold.setPhase(GamePhase.FLOP);
+
+        GameState settled = new GameState(GamePhase.SETTLED, Collections.emptyList(),
+                Arrays.asList(raiser, caller, folder), PotInfo.empty(),
+                Arrays.asList(p1Raise, p3Fold, p2Call, p1Cbet, p2Fold),
+                0, -1, 0, 1, 2, Collections.emptyList(), 0, 10, 10);
+
+        StatsCalculator.HandStatsUpdate folderStats = StatsCalculator.analyzeHand(settled, "p3", 0);
+        assertFalse(folderStats.isFacesCbet(), "Player who folded preflop cannot face a flop c-bet");
+
+        StatsCalculator.HandStatsUpdate callerStats = StatsCalculator.analyzeHand(settled, "p2", -20);
+        assertTrue(callerStats.isFacesCbet());
+        assertTrue(callerStats.isFoldedToCbet());
+    }
 }

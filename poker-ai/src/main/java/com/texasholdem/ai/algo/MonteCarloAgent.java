@@ -176,8 +176,16 @@ public final class MonteCarloAgent implements BuiltinAgent {
             return equity * pot;
         }
 
+        // Short-stack all-in call (or facing all-in opponents who cannot fold) has zero fold equity
+        int raiseOverCall = Math.max(0, additionalChips - toCall);
+        int actableOpponents = countActableOpponents(state, self.getSeatId());
+        if (raiseOverCall <= 0 || actableOpponents == 0) {
+            double effectiveEq = clamp01(equity + 0.35d * boardInfo.getDrawEquityBonus());
+            return effectiveEq * (pot + additionalChips) - additionalChips;
+        }
+
         // Pure game-theoretic MDF-inspired fold equity prior: b / (1 + b), discounted conservatively
-        double betRatio = (double) additionalChips / (double) Math.max(1, pot);
+        double betRatio = (double) raiseOverCall / (double) Math.max(1, pot + toCall);
         double mdfFold = betRatio / (1.0d + betRatio);
         double singleOppFold = 0.82d * mdfFold;
         if (boardInfo.getTexture() == BoardTextureAnalyzer.BoardTexture.DRY) {
@@ -190,15 +198,25 @@ public final class MonteCarloAgent implements BuiltinAgent {
             singleOppFold += 0.05d; // Nut/flush blocker reduces opponent's calling combos
         }
         singleOppFold = Math.max(0.08d, Math.min(0.68d, singleOppFold));
-        double allFoldProb = Math.pow(singleOppFold, Math.max(1, activeOpponents));
+        double allFoldProb = Math.pow(singleOppFold, actableOpponents);
 
         // Semi-bluff draw equity retains value even when called on Flop/Turn
         double drawResilience = boardInfo.hasDraw() ? (0.45d * boardInfo.getDrawEquityBonus()) : 0.0d;
         double calledEquity = clamp01(equity * (1.0d - 0.11d * Math.min(1.6d, betRatio)) + drawResilience);
 
         double evIfFold = pot;
-        double evIfCalled = calledEquity * (pot + additionalChips * 2.0d) - additionalChips;
+        double evIfCalled = calledEquity * (pot + additionalChips + raiseOverCall) - additionalChips;
         return allFoldProb * evIfFold + (1.0d - allFoldProb) * evIfCalled;
+    }
+
+    private int countActableOpponents(GameState state, String selfSeatId) {
+        int count = 0;
+        for (PlayerState p : state.getPlayers()) {
+            if (!p.getSeatId().equals(selfSeatId) && !p.isFolded() && !p.isAllIn() && p.getChips() > 0) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import Card from './Card';
 import PlayerHUD from './PlayerHUD';
+import { getAgentLabel } from '../utils/agentLabels';
 import styles from './Player.module.css';
 
 export default function Player({ player, isCurrentPlayer, isSelf }) {
@@ -38,7 +39,7 @@ export default function Player({ player, isCurrentPlayer, isSelf }) {
           <span className={styles.name}>{player.seatId}</span>
           {player.agentType && (
             <span className={player.agentType === 'react' ? styles.badgeReact : styles.badgeSimple}>
-              {player.agentType === 'react' ? 'ReAct AI' : 'Simple AI'}
+              {getAgentLabel(player.agentType)}
             </span>
           )}
         </div>

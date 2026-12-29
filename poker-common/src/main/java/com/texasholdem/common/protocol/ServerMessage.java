@@ -3,7 +3,12 @@ package com.texasholdem.common.protocol;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
-@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonTypeInfo(
+    use = JsonTypeInfo.Id.NAME,
+    include = JsonTypeInfo.As.EXISTING_PROPERTY,
+    property = "type",
+    visible = true
+)
 @JsonSubTypes({
     @JsonSubTypes.Type(value = GameStateMessage.class, name = "GAME_STATE"),
     @JsonSubTypes.Type(value = ActionRequiredMessage.class, name = "ACTION_REQUIRED"),
@@ -11,6 +16,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
     @JsonSubTypes.Type(value = GameResultMessage.class, name = "GAME_RESULT"),
     @JsonSubTypes.Type(value = RoomListMessage.class, name = "ROOM_LIST"),
     @JsonSubTypes.Type(value = RoomCreatedMessage.class, name = "ROOM_CREATED"),
+    @JsonSubTypes.Type(value = RoomStateMessage.class, name = "ROOM_STATE"),
+    @JsonSubTypes.Type(value = SessionSummaryMessage.class, name = "SESSION_SUMMARY"),
     @JsonSubTypes.Type(value = ErrorMessage.class, name = "ERROR"),
     @JsonSubTypes.Type(value = PlayerStatsMessage.class, name = "PLAYER_STATS"),
     @JsonSubTypes.Type(value = PlayerStyleMessage.class, name = "PLAYER_STYLE")

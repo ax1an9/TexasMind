@@ -55,6 +55,9 @@ public final class SimpleHoldemAgent implements BuiltinAgent {
         int toCall = Math.max(0, state.getCurrentBet() - self.getRoundContribution());
 
         if (self.getChips() <= toCall) {
+            if (toCall > 0 && strength < 0.28d) {
+                return new FoldAction(self.getSeatId());
+            }
             return new AllInAction(self.getSeatId());
         }
 

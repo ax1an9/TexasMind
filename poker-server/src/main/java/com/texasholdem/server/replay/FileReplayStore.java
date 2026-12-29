@@ -47,9 +47,17 @@ public class FileReplayStore implements ReplayStore {
 
     private void writeAtomically(Path target, Object payload) throws IOException {
         Files.createDirectories(target.getParent());
-        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
-        mapper.writeValue(tmp.toFile(), payload);
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        Path tmp = Files.createTempFile(target.getParent(), target.getFileName().toString() + ".", ".tmp");
+        try {
+            mapper.writeValue(tmp.toFile(), payload);
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     @Override

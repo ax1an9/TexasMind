@@ -42,7 +42,7 @@ public class StatsCalculator {
         update.setReachedShowdown(reachedShowdown);
 
         if (reachedShowdown) {
-            update.setWonAtShowdown(chipDelta > 0);
+            update.setWonAtShowdown(chipDelta >= 0);
         }
 
         analyzeFoldToCbet(actions, playerId, update);
@@ -108,6 +108,7 @@ public class StatsCalculator {
 
     private static void analyzeFoldToCbet(List<Action> actions, String playerId, HandStatsUpdate update) {
         String preflopRaiser = null;
+        boolean playerOutBeforeFlop = false;
 
         for (Action a : actions) {
             GamePhase phase = a.getPhase();
@@ -117,7 +118,12 @@ public class StatsCalculator {
                 if (a.getType() == ActionType.RAISE || a.getType() == ActionType.BET) {
                     preflopRaiser = a.getPlayerId();
                 }
-            } else if (phase == GamePhase.FLOP && preflopRaiser != null && !preflopRaiser.equals(playerId)) {
+                if (a.getPlayerId().equals(playerId)
+                        && (a.getType() == ActionType.FOLD || a.getType() == ActionType.ALL_IN)) {
+                    playerOutBeforeFlop = true;
+                }
+            } else if (phase == GamePhase.FLOP && !playerOutBeforeFlop
+                    && preflopRaiser != null && !preflopRaiser.equals(playerId)) {
                 if ((a.getType() == ActionType.BET || a.getType() == ActionType.RAISE)
                         && a.getPlayerId().equals(preflopRaiser)) {
                     update.setFacesCbet(true);

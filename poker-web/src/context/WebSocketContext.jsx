@@ -61,6 +61,11 @@ export function WebSocketProvider({ children }) {
       },
       onStompError: (frame) => {
         console.error('STOMP error:', frame.headers['message']);
+        client.deactivate();
+        if (clientRef.current === client) {
+          clientRef.current = null;
+        }
+        setConnected(false);
         setConnecting(false);
         setAuthError(frame.headers['message'] || 'WebSocket authentication failed');
       },

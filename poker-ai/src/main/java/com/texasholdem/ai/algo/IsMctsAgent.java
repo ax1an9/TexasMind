@@ -332,7 +332,12 @@ public final class IsMctsAgent implements BuiltinAgent {
     private double computeHeroRewardBb(GameState terminal, String heroSeatId, int heroStartChips, int bigBlind) {
         for (PlayerState p : terminal.getPlayers()) {
             if (p.getSeatId().equals(heroSeatId)) {
-                return (double) (p.getChips() - heroStartChips) / (double) bigBlind;
+                double expectedChips = p.getChips();
+                if (terminal.getPhase() != GamePhase.SETTLED && !p.isFolded()) {
+                    double strength = MccfrAbstraction.fastStrength(terminal, p);
+                    expectedChips += strength * terminal.getPot().getTotalPot();
+                }
+                return (expectedChips - heroStartChips) / (double) bigBlind;
             }
         }
         return 0.0d;

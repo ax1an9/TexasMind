@@ -15,4 +15,8 @@ public class PlayerStatsMessage extends ServerMessage {
     private int sessionHands;
     private Map<String, Double> publicStats;
     private Map<String, Double> privateStats;
+
+    public PlayerStatsMessage() {
+        super("PLAYER_STATS");
+    }
 }

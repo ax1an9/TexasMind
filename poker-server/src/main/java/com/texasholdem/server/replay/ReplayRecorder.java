@@ -121,6 +121,7 @@ public class ReplayRecorder {
         if (session == null) return;
 
         HandRecord hand;
+        GameSessionRecord sessionSnapshot;
         synchronized (session) {
             hand = findHand(session, handNumber);
             if (hand == null) return;
@@ -166,19 +167,40 @@ public class ReplayRecorder {
 
             session.setFinalChips(new LinkedHashMap<>(finalChips));
             session.setEndTime(java.time.Instant.now().toString());
+            // Remove persisted hand from in-memory list to avoid unbounded heap growth
+            session.getHands().remove(hand);
+            sessionSnapshot = snapshotSessionMetadata(session);
         }
 
         replayStore.saveHand(sessionId, hand);
-        replayStore.saveSession(session);
+        replayStore.saveSession(sessionSnapshot);
     }
 
     public void onSessionEnded(String sessionId) {
         if (sessionId != null) {
             GameSessionRecord removed = sessions.remove(sessionId);
             if (removed != null) {
-                replayStore.saveSession(removed);
+                GameSessionRecord sessionSnapshot;
+                synchronized (removed) {
+                    sessionSnapshot = snapshotSessionMetadata(removed);
+                }
+                replayStore.saveSession(sessionSnapshot);
             }
         }
+    }
+
+    private GameSessionRecord snapshotSessionMetadata(GameSessionRecord session) {
+        GameSessionRecord snapshot = new GameSessionRecord();
+        snapshot.setSessionId(session.getSessionId());
+        snapshot.setRoomId(session.getRoomId());
+        snapshot.setStartTime(session.getStartTime());
+        snapshot.setEndTime(session.getEndTime());
+        snapshot.setPlayers(session.getPlayers() != null
+                ? new ArrayList<>(session.getPlayers()) : Collections.emptyList());
+        snapshot.setFinalChips(session.getFinalChips() != null
+                ? new LinkedHashMap<>(session.getFinalChips()) : Collections.emptyMap());
+        snapshot.setHands(Collections.emptyList());
+        return snapshot;
     }
 
     private HandRecord findHand(GameSessionRecord session, int handNumber) {

@@ -21,9 +21,12 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const [roomState, setRoomState] = useState(initialRoomState || null);
   const [hint, setHint] = useState(null);
   const [isMyTurn, setIsMyTurn] = useState(false);
+  const [actionRequired, setActionRequired] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const [lastPotAmount, setLastPotAmount] = useState(0);
   const [selectedBotType, setSelectedBotType] = useState('monte_carlo');
   const prevPhaseRef = useRef(null);
+  const prevHandRef = useRef(null);
 
   useEffect(() => {
     if (!connected) return;
@@ -35,12 +38,24 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
     const unsub1 = subscribe('/user/queue/game-state', (msg) => {
       const data = safeParse(msg.body);
       if (!data) return;
+      if (data.gameId && !data.gameId.startsWith(roomId + '_')) return;
       setGameState(data);
+      setActionError(null);
       // Do not clear gameResult if this is the SETTLED state update arriving around GAME_RESULT
       if (data.phase !== 'SETTLED') {
         setGameResult(null);
       }
-      setIsMyTurn(data.currentPlayerId === userId);
+      if (prevHandRef.current !== null && prevHandRef.current !== data.handNumber) {
+        setHint(null);
+        setActionRequired(null);
+      }
+      prevHandRef.current = data.handNumber;
+
+      const myTurn = data.currentPlayerId === userId;
+      setIsMyTurn(myTurn);
+      if (!myTurn) {
+        setActionRequired(null);
+      }
 
       if (data.pot?.totalPot > 0) {
         setLastPotAmount(data.pot.totalPot);
@@ -58,13 +73,19 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
       prevPhaseRef.current = data.phase;
     });
 
-    const unsub2 = subscribe('/user/queue/action-required', () => {
+    const unsub2 = subscribe('/user/queue/action-required', (msg) => {
+      const data = safeParse(msg.body);
+      if (data?.gameId && !data.gameId.startsWith(roomId + '_')) return;
+      setActionRequired(data);
+      setActionError(null);
       setIsMyTurn(true);
     });
 
     const unsub3 = subscribe('/user/queue/hint-result', (msg) => {
       const data = safeParse(msg.body);
-      if (data) setHint(data);
+      if (!data) return;
+      if (data.gameId && data.gameId !== roomId) return;
+      setHint(data);
     });
 
     const unsub4 = subscribe('/topic/room/' + roomId, (msg) => {
@@ -81,18 +102,32 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
 
     const unsub5 = subscribe('/user/queue/room-state', (msg) => {
       const data = safeParse(msg.body);
-      if (data) setRoomState(data);
+      if (!data) return;
+      if (data.roomId && data.roomId !== roomId) return;
+      setRoomState(data);
+    });
+
+    const unsub6 = subscribe('/user/queue/error', (msg) => {
+      const data = safeParse(msg.body);
+      if (!data?.message) return;
+      setActionError(data.message);
+      if (data.code === 'INVALID_ACTION') {
+        setIsMyTurn(true);
+      }
     });
 
     send('/app/room/state', { roomId });
 
-    return () => { unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); };
+    return () => { unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); unsub6(); };
   }, [roomId, connected, subscribe, userId, send]);
 
   const handleAction = useCallback((actionType, amount) => {
-    send('/app/game/action', { roomId, action: actionType, amount });
-    setIsMyTurn(false);
-    setHint(null);
+    setActionError(null);
+    const ok = send('/app/game/action', { roomId, action: actionType, amount });
+    if (ok) {
+      setIsMyTurn(false);
+      setHint(null);
+    }
   }, [send, roomId]);
 
   const handleStartGame = () => {
@@ -353,11 +388,16 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                   )}
                 </div>
               ) : (
-                <ActionBar
-                  gameState={isMyTurn ? gameState : null}
-                  onAction={handleAction}
-                  disabled={!isMyTurn}
-                />
+                <>
+                  {actionError && <div className={styles.waitingHint}>{actionError}</div>}
+                  <ActionBar
+                    gameState={isMyTurn ? gameState : null}
+                    actionRequired={actionRequired}
+                    userId={userId}
+                    onAction={handleAction}
+                    disabled={!isMyTurn}
+                  />
+                </>
               )}
             </section>
 

@@ -135,7 +135,7 @@ public class AppConfig {
                     t.setDaemon(true);
                     return t;
                 },
-                new ThreadPoolExecutor.CallerRunsPolicy());
+                new ThreadPoolExecutor.AbortPolicy());
         return this.aiExecutor;
     }
 
@@ -162,7 +162,7 @@ public class AppConfig {
                     t.setDaemon(true);
                     return t;
                 },
-                new ThreadPoolExecutor.CallerRunsPolicy());
+                new ThreadPoolExecutor.AbortPolicy());
         return this.ioExecutor;
     }
 
@@ -193,8 +193,16 @@ public class AppConfig {
 
     @PreDestroy
     public void cleanup() {
-        if (grpcChannel != null) {
+        if (grpcChannel != null && !grpcChannel.isShutdown()) {
             grpcChannel.shutdown();
+            try {
+                if (!grpcChannel.awaitTermination(5, TimeUnit.SECONDS)) {
+                    grpcChannel.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                grpcChannel.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
         }
         shutdownExecutor(aiExecutor);
         shutdownExecutor(ioExecutor);

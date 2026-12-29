@@ -51,6 +51,9 @@ public final class GameEngine {
 
         List<PlayerState> players = new ArrayList<PlayerState>();
         for (PlayerState seat : seats) {
+            if (seat.getChips() <= 0) {
+                throw new IllegalArgumentException("All seated players must have positive chips");
+            }
             List<Card> holeCards = new ArrayList<Card>();
             holeCards.add(shuffled.get(deckIndex++));
             holeCards.add(shuffled.get(deckIndex++));

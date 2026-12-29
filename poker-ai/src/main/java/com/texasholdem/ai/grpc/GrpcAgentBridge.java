@@ -71,6 +71,18 @@ public class GrpcAgentBridge implements BuiltinAgent {
             }
 
             Action action = toAction(response, self.getSeatId());
+            if (!isActionLegal(state, self, action)) {
+                log.warn("[REACT] illegal action {} {} from remote agent for game={}, using fallback",
+                        action.getType(), action.getAmount(), effectiveGameId);
+                return AgentDecision.builder(fallback(state, self), "react")
+                        .executionPath("fallback")
+                        .summary("Remote agent returned illegal action; used local fallback.")
+                        .reasoning("Remote agent returned illegal action; used local fallback.")
+                        .confidence(0.0)
+                        .latencyMs(latency)
+                        .detail("fallback", Boolean.TRUE)
+                        .build();
+            }
             String path = response.getExecutionPath().isEmpty() ? "grpc" : response.getExecutionPath();
             String reasoning = response.getReasoning().isEmpty() ? null : response.getReasoning();
             return AgentDecision.builder(action, "react")
@@ -123,9 +135,43 @@ public class GrpcAgentBridge implements BuiltinAgent {
         }
     }
 
+    private boolean isActionLegal(GameState state, PlayerState self, Action action) {
+        if (action == null || state == null || self == null) {
+            return false;
+        }
+        int toCall = Math.max(0, state.getCurrentBet() - self.getRoundContribution());
+        int maxTarget = self.getRoundContribution() + self.getChips();
+        int minBet = Math.max(1, state.getBigBlind());
+        switch (action.getType()) {
+            case FOLD:
+            case ALL_IN:
+                return self.getChips() > 0;
+            case CHECK:
+                return toCall == 0;
+            case CALL:
+                return toCall > 0 && self.getChips() > 0;
+            case BET:
+                return state.getCurrentBet() == 0
+                        && action.getAmount() > 0
+                        && (action.getAmount() >= minBet || action.getAmount() >= self.getChips());
+            case RAISE:
+                if (state.getCurrentBet() <= 0 || self.getChips() <= toCall) {
+                    return false;
+                }
+                int minRaiseTo = state.getCurrentBet() + Math.max(1, state.getMinRaiseIncrement());
+                return action.getAmount() > state.getCurrentBet()
+                        && (action.getAmount() >= minRaiseTo || action.getAmount() >= maxTarget);
+            default:
+                return false;
+        }
+    }
+
     private Action fallback(GameState state, PlayerState self) {
         if (config.getFallbackAgent() != null) {
             return config.getFallbackAgent().decide(state, self);
+        }
+        if (self != null && state != null && self.getRoundContribution() == state.getCurrentBet()) {
+            return new CheckAction(self.getSeatId());
         }
         return new FoldAction(self.getSeatId());
     }

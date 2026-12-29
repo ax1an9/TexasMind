@@ -271,6 +271,8 @@ class PokerReactAgent:
             return ActionType.FOLD
         if ActionType.CALL in available:
             return ActionType.CALL
+        if ActionType.ALL_IN in available:
+            return ActionType.ALL_IN
         if ActionType.FOLD in available:
             return ActionType.FOLD
         return legal_actions[0].type if legal_actions else ActionType.FOLD
