@@ -28,11 +28,20 @@ flowchart LR
 
 ## 核心功能
 
-### 轻量会话 Token 鉴权
+### 轻量会话 Token 鉴权与断线重连恢复
 
 通过 `POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout` 签发随机会话 Token，同时保护 STOMP WebSocket 连接与 REST API（`/api/replays/*`）：
-- 防止在线昵称被其他客户端顶号或冒充；
-- 登录态保存在 `localStorage`，页面刷新自动续期恢复连接。
+- **5 秒 STOMP 双向心跳 & 120 秒断线宽限期**：确定性感知静默断网（拔网线 / Wi-Fi 断开），120 秒内保留座位与筹码（单人 + Bot 房不毁房），刷新或网络恢复后经 `/app/room/resume` 自动回到原牌桌；
+- **断线与挂机统一 30s → 10s 超时 & 时间上限铁律**：断线首轮保持 30 秒，后续断线或在线连续挂机缩短为 10 秒，手动完成一次合法操作后恢复 30 秒；重连与非法动作均不重置或延长本轮剩余倒计时；
+- **断线坐出、房主移交与双标签顶号**：宽限期内未归玩家自动坐出不阻塞其余玩家开下一手；多人房房主断线立即移交房主；同 Token 双标签页登录自动向旧标签页下发 `SESSION_REPLACED` 停止互踢，宽限期内禁止无原 Token 抢注同名昵称（`409 Conflict`）。
+
+### 游戏模式解耦（锦标赛 / 经典）、零和账本与底层公平性规则
+
+通过 `RoomModePolicy` 将游戏模式与 `GameRoom` 编排解耦：
+- **锦标赛淘汰制（`TOURNAMENT`，默认）**：筹码归零玩家淘汰并转为隐藏底牌的观战视角，其余玩家继续对局直至决出最终冠军与完整 `#1 / #2 / ...` 排名；
+- **经典模式（`CLASSIC`）**：保留任意在座玩家归零即结束整局的经典玩法；
+- **全局零和筹码账本（`RoomChipLedger`）**：保留中途主动离桌与断线超期离桌记录，总战绩表净盈亏之和严格恒等于 `0`；
+- **WSOP 底层公平性补齐（`poker-core`）**：支持全下不足最小加注时不重开已表态玩家加注权、平分底池余数筹码从庄家左手边顺时针分配，以及可选底注 `ante`。
 
 ### 多算法纯领域 AI 对手 & 无头 Core 实验平台
 
@@ -43,19 +52,20 @@ flowchart LR
 - **MCCFR GTO (`mccfr`)**：External-Sampling MCCFR 自我博弈蓝图（6 动作抽象槽 + 听牌分桶），在线 `< 1 ms` 输出纳什近似混合策略；
 - **ReAct LLM (`react`)**：无状态 Python LangChain ReAct 代理（gRPC 通信 + 超时启发式降级）。
 
-全部算法统一输出 **v2 决策遥测结构**（`AgentDecision`：胜率、底池赔率、EV、采样次数、候选动作概率/EV 分布条与战略意图 `VALUE / SEMI_BLUFF / BLUFF / POT_CONTROL`），仅在局后结算与回放中透出。
+全部算法统一输出 **v2 决策遥测结构**（`AgentDecision`：胜率、底池赔率、EV、采样次数、置信度、候选动作概率/EV 分布条、6 种战略意图 `VALUE / SEMI_BLUFF / BLUFF / POT_CONTROL / DEFEND / FOLD` 及牌面/搜索因子详情）。为保证局内绝对公平与沉浸感，AI 决策遥测**局内零下发**（连单手结算也不广播），仅持久化供局后**牌局回放**复盘查看。
 
 支持通过 `make arena` 直接驱动 `poker-core` 运行无头对局基准测试（支持 Duplicate Deal 同牌互换座位降方差与逐手筹码守恒断言）：
 ```bash
 make arena ARENA_ARGS="--agents simple,monte_carlo,mcts,mccfr --hands 500 --seed 42"
 ```
 
-### 牌局回放查看器 & AI 教练逐手复盘
+### 牌局回放查看器、AI 决策依据与 AI 教练复盘
 
 每手牌结算后自动原子落盘到 `data/replays/{sessionId}/`（Docker 挂载 `replay-data:/app/data` 卷），通过大厅右上角「牌局回放」进入交互式复盘页（严格按会话与单手参与者隔离，防越权访问他人对局）：
 - 支持按个人参与过的历史对局与手牌号切换；
-- 支持上一步 / 自动播放 / 下一步 / 进度滑块与动作时间线跳转，公共牌按街自动翻出；
-- 支持 **上帝视角（全部明牌）** 与 **盲测视角（仅看本人底牌）** 一键切换；
+- 支持上一步 / 自动播放 / 下一步 / 进度滑块与动作时间线跳转（时间线标出 `AI` 决策步），公共牌按街自动翻出；
+- 支持 **上帝视角（全部明牌）** 与 **盲测视角（仅看本人底牌）** 一键切换；切到盲测视角时自动隐藏对手 AI 决策依据防剧透，顶栏也提供独立开/关按钮；
+- **完整 AI 决策依据与本手快捷列表**：在复盘中展示策略意图徽标、局面与算法因子（位置 / 牌面结构 / 听牌 / 阻断牌 / 牌力分桶 / MCTS 采样深度 / MCCFR 蓝图命中）、置信度与回退标记、候选动作分布条、可展开完整推理原文，以及可折叠的「本手 AI 决策依据」一键跳步列表；
 - **AI 视角复盘分析**：选择任意纯领域教练（`Monte Carlo` / `MCCFR GTO` / `IS-MCTS`）点击「AI 复盘分析」，后端按真实座位逐步重建牌局并脱敏评估你走过的每一步，给出四档评级（最佳 / 合理 / 偏差 / 失误）、EV 损失汇总与候选动作概率/EV 分布对比。
 
 ### 玩家数据统计与档案系统
@@ -122,7 +132,6 @@ texas/
 ├── poker-ai/            # AI 代理 -- 共享牌力估算、启发式代理、提示顾问 + gRPC 桥接
 ├── poker-common/        # 共享 WebSocket 协议 DTO 与唯一权威 poker_agent.proto
 ├── poker-server/        # Spring Boot 服务器（STOMP + REST 鉴权/回放 + MongoDB）
-├── poker-app/           # 独立 CLI 演示（第一阶段原型）
 ├── poker-agent/         # 无状态 Python LangChain ReAct AI 代理（gRPC 服务）
 ├── poker-web/           # React + Vite 前端（大厅、牌桌、回放、档案）
 ├── benchmarks/          # 跨版本黑盒 REST/STOMP 并发压测套件（load_test / compare_reports）
@@ -170,7 +179,8 @@ Spring Boot 应用（端口 8080）。
 | 组件 | 说明 |
 |------|------|
 | `ClientMessageHandler` | STOMP 消息控制器 -- 大厅、房间和游戏操作 |
-| `GameRoom` | 房间生命周期 -- 玩家、筹码、准备状态、Bot 管理、牌局结算 |
+| `GameRoom` | 房间生命周期 -- 单房虚拟线程 Actor（`VirtualThreadRoomActor`）、断线宽限重连、Bot 管理、牌局结算 |
+| `RoomModePolicy` / `RoomChipLedger` | 解耦锦标赛/经典游戏模式策略与全局零和筹码账本 |
 | `RoomManager` | 管理所有活跃的 `GameRoom` 实例 |
 | `BroadcastService` | STOMP 消息广播 |
 | `GameStateProjection` | 将内部状态转换为客户端视图（隐藏对手手牌） |
@@ -193,7 +203,6 @@ Python LangChain ReAct 代理（gRPC 服务，端口 9090）。
 | `tools.pot_odds` | 计算底池赔率和所需胜率 |
 | `tools.opponent_modeling` | 对手行为分析 |
 | `tools.history_analysis` | 动作历史分析 |
-| `memory.manager` | 三层记忆：手牌级、对手级、会话级 |
 | `grpc.server` | 实现 `PokerAgent` 服务的 gRPC 服务器 |
 
 ### poker-web -- 前端
@@ -207,7 +216,8 @@ React 前端，通过 STOMP over WebSocket 通信。
 | `Lobby` | 房间列表，创建/加入房间 |
 | `Game` | 游戏桌面、操作栏、Bot 管理 |
 | `Board` | 公共牌和底池显示 |
-| `ActionBar` | 玩家操作（弃牌/过牌/跟注/下注/加注/全押） |
+| `ActionBar` | 玩家操作（弃牌/过牌/跟注/下注/加注/全押）、实时倒计时条与不完整全下加注锁定 |
+| `Replay` / `DecisionTraceCard` | 步进牌局回放、上帝/盲测双视角、完整 AI 决策依据卡片与 AI 教练复盘 |
 | `PlayerHUD` | 游戏内数据悬浮窗 -- 所有玩家公开数据，本人可展开查看私有数据 |
 | `Profile` | 档案页面 -- 数据面板、风格卡片、颜色编码指示器 |
 | `HintPanel` | 提示面板，支持 3 种查看模式（简洁/标准/详细） |
@@ -389,6 +399,10 @@ memory:
 | `poker.virtual-threads.enabled` | `false` | 为 `aiExecutor` / `ioExecutor` 启用 JDK 21 虚拟线程（ADR-008） |
 | `poker.virtual-threads.ai-max-concurrency` | `64` | 虚拟线程 `aiExecutor` 的 `Semaphore` 并发上限（`<= 0` 表示无界，ADR-009） |
 | `poker.virtual-threads.io-max-concurrency` | `64` | 虚拟线程 `ioExecutor` 的 `Semaphore` 并发上限（`<= 0` 表示无界，ADR-009） |
+| `poker.ws.heartbeat-ms` | `5000` | STOMP 双向心跳间隔（毫秒） |
+| `poker.room.disconnect-grace-ms` | `120000` | 断线保留座位宽限期（毫秒） |
+| `poker.room.human-turn-timeout-ms` | `30000` | 在线正常回合与断线首轮超时（毫秒） |
+| `poker.room.disconnected-turn-timeout-ms` | `10000` | 确认断线或连续挂机后的缩短回合超时（毫秒） |
 
 可观测性端点（Actuator + Micrometer Prometheus，ADR-009）：`/actuator/health`、`/actuator/metrics`、`/actuator/prometheus`（建议仅内网访问，`poker-web/nginx.conf` 默认不对外代理 `/actuator/`）。
 
@@ -479,8 +493,10 @@ make docker-down        # docker compose down
 ### 中期 (P1)
 
 - [x] 轻量会话 Token 鉴权与前端无感续期（STOMP + REST）
-- [x] 游戏回放查看器（REST API + 前端步进复盘 + 上帝/盲测双视角）
-- [ ] Agent 决策面板 -- 推理日志和胜率统计
+- [x] 游戏回放查看器（REST API + 前端步进复盘 + 上帝/盲测双视角 + AI 教练点评）
+- [x] 仅复盘可见的 AI 决策依据面板（局内零剧透、6 种战略意图、牌面与搜索因子、可展开完整推理与盲测自动隐藏）
+- [x] 断网心跳感知与断线重连恢复（5s 双向心跳、120s 宽限期、30s→10s 断线/挂机超时、坐出与房主移交）
+- [x] 游戏模式解耦（锦标赛淘汰制 / 经典模式）、全局零和账本与底层 WSOP 公平性规则（不完整全下加注锁定、顺时针余数筹码、可选前注）
 
 ### 长期 (P2)
 

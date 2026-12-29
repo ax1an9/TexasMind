@@ -29,11 +29,20 @@ flowchart LR
 
 ## Key Features
 
-### Lightweight Session-Token Authentication
+### Lightweight Session-Token Authentication & Reconnection Recovery
 
 Issues opaque session tokens via `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout`, securing both STOMP WebSocket handshakes and REST APIs (`/api/replays/*`):
-- Prevents online nickname spoofing and duplicate sessions;
-- Persists login state in `localStorage` for seamless browser reloads.
+- **5s STOMP Bidirectional Heartbeat & 120s Grace Period**: Detects silent disconnects (network drop / Wi-Fi loss) deterministically, preserves the player's seat and chips for 120s (keeping solo-human + Bot rooms alive), and restores room state seamlessly on browser refresh or reconnect via `/app/room/resume`;
+- **Unified 30s → 10s Turn Timeout & Strict Time Budget**: First turn after disconnect keeps 30s, then shortens to 10s (same for online AFK timeouts) and restores to 30s after a manual valid action; reconnecting or sending an invalid action never resets or extends the turn deadline;
+- **Sit-Out, Host Handover & Multi-Tab Takeover**: Disconnected players automatically sit out without blocking the next hand, multi-human rooms immediately transfer host on host disconnect, opening a second tab with the same token sends `SESSION_REPLACED` to the old tab, and nicknames in grace period are protected from hijacking (`409 Conflict`).
+
+### Game Modes (Tournament / Classic), Zero-Sum Ledger & Core Fairness Rules
+
+Room rules are decoupled from `GameRoom` via `RoomModePolicy`:
+- **Tournament Elimination (`TOURNAMENT`, default)**: Busted players (`chips == 0`) are eliminated into hidden-card spectator view while remaining players continue until a single champion emerges with full `#1 / #2 / ...` rankings;
+- **Classic Mode (`CLASSIC`)**: Ends the session as soon as any seated player busts;
+- **Zero-Sum Chip Ledger (`RoomChipLedger`)**: Retains departed and expired players in the final `SessionSummary` so total net chip changes across the table strictly sum to `0`;
+- **WSOP Core Fairness Rules (`poker-core`)**: Enforces incomplete all-in raise-reopening restrictions (preventing already-acted players from reopening raises on a short all-in), clockwise odd-chip split from the dealer's left, and optional `ante`.
 
 ### Multi-Algorithm Pure-Domain AI Opponents & Headless Arena
 
@@ -44,19 +53,20 @@ Choose from **5 distinct AI opponent types** directly in the room waiting lobby 
 - **MCCFR GTO (`mccfr`)**: External-Sampling MCCFR self-play blueprint (6 abstract action slots + draw-aware bucketing) outputting Nash-approximate mixed strategies in `< 1 ms`;
 - **ReAct LLM (`react`)**: Stateless Python LangChain ReAct agent via gRPC with bounded-timeout heuristic fallback.
 
-All agents emit a **unified v2 decision telemetry schema** (`AgentDecision` with equity, pot odds, EV, simulations, candidate action probability/EV bars, and strategic intent `VALUE / SEMI_BLUFF / BLUFF / POT_CONTROL`), revealed only after hand settlement and in Replay.
+All agents emit a **unified v2 decision telemetry schema** (`AgentDecision` with equity, pot odds, EV, simulations, confidence, candidate action probability/EV bars, strategic intent `VALUE / SEMI_BLUFF / BLUFF / POT_CONTROL / DEFEND / FOLD`, and board/search factor details). To keep live gameplay spoiler-free, AI telemetry is **never broadcast in-game** (not even on hand settlement) and is persisted exclusively for post-game **Replay**.
 
 Run reproducible headless matchups directly against `poker-core` (with Duplicate Deals and per-hand chip conservation verification):
 ```bash
 make arena ARENA_ARGS="--agents simple,monte_carlo,mcts,mccfr --hands 500 --seed 42"
 ```
 
-### Hand Replay Viewer & AI Coach Analysis
+### Hand Replay Viewer, AI Decision Reasoning & AI Coach Review
 
 Completed hands are atomically saved to `data/replays/{sessionId}/` (persisted in Docker via the `replay-data:/app/data` volume) and reviewed directly from the Lobby "Replays" page (strictly isolated to sessions and hands the authenticated user participated in):
 - Browse your past sessions and individual hands;
-- Step backward/forward, play/pause, scrub timeline, and jump to any street action with progressive board reveals;
-- Toggle between **God View (all cards)** and **Self View (blind review)**;
+- Step backward/forward, play/pause, scrub timeline (with `AI` step markers), and jump to any street action with progressive board reveals;
+- Toggle between **God View (all cards)** and **Self View (blind review)** — switching to Self View automatically hides opponent AI decision reasoning to prevent spoilers (with a manual toggle in the header);
+- **Rich AI Decision Trace & Hand Overview**: Inspect each AI move's strategic intent badge, board/search factor pills (position, board texture, draw, blocker, hand bucket, MCTS worlds/depth, MCCFR blueprint hits), confidence/fallback indicator, candidate distribution bars, expandable full reasoning text, and a collapsible per-hand AI decisions quick-jump list;
 - **AI Coach Review**: Click "AI Coach Review" with your choice of coach (`Monte Carlo`, `MCCFR GTO`, `IS-MCTS`) to reconstruct every decision point you played, grade each move (`Best / Good / Inaccuracy / Mistake`), inspect per-step EV loss, and compare your move against the AI's candidate distribution.
 
 ### Player Stats & Profile System
@@ -123,7 +133,6 @@ texas/
 ├── poker-ai/            # AI agents -- shared strength estimator, heuristic agent, HintAdvisor, gRPC bridge
 ├── poker-common/        # Shared WebSocket DTOs and the single authoritative poker_agent.proto
 ├── poker-server/        # Spring Boot server (STOMP + REST auth/replay + MongoDB)
-├── poker-app/           # Standalone CLI demo (Phase 1 prototype)
 ├── poker-agent/         # Stateless Python LangChain ReAct AI agent (gRPC service)
 ├── poker-web/           # React + Vite frontend (Lobby, Game, Replay, Profile)
 ├── benchmarks/          # Cross-version black-box REST/STOMP concurrency benchmark suite
@@ -171,7 +180,8 @@ Spring Boot application (port 8080).
 | Component | Description |
 |-----------|-------------|
 | `ClientMessageHandler` | STOMP message controller -- lobby, room, and game actions |
-| `GameRoom` | Room lifecycle -- players, chips, ready state, bot management, hand settlement |
+| `GameRoom` | Room lifecycle -- virtual-thread actor (`VirtualThreadRoomActor`), disconnect grace/reconnection, bot management, hand settlement |
+| `RoomModePolicy` / `RoomChipLedger` | Decoupled Tournament / Classic mode rules and zero-sum chip accounting |
 | `RoomManager` | Manages all active `GameRoom` instances |
 | `BroadcastService` | STOMP message broadcasting |
 | `GameStateProjection` | Converts internal state to client-facing view (hides opponent cards) |
@@ -194,7 +204,6 @@ Python LangChain ReAct agent (gRPC service, port 9090).
 | `tools.pot_odds` | Calculates pot odds and required equity |
 | `tools.opponent_modeling` | Opponent behavior analysis |
 | `tools.history_analysis` | Action history analysis |
-| `memory.manager` | Three-layer memory: hand, opponent, session |
 | `grpc.server` | gRPC server implementing `PokerAgent` service |
 
 ### poker-web
@@ -208,7 +217,8 @@ React frontend with STOMP over WebSocket.
 | `Lobby` | Room list, create/join rooms |
 | `Game` | Game table, action bar, bot management |
 | `Board` | Community cards and pot display |
-| `ActionBar` | Player actions (fold/check/call/bet/raise/all-in) |
+| `ActionBar` | Player actions (fold/check/call/bet/raise/all-in) with live turn countdown bar and incomplete all-in raise lock |
+| `Replay` / `DecisionTraceCard` | Step-by-step hand replay, God/Self blind review, AI decision reasoning trace cards, and AI Coach review |
 | `PlayerHUD` | In-game stats overlay -- public stats for all, private stats for self |
 | `Profile` | Profile page -- stats grid, style card, color-coded indicators |
 | `HintPanel` | Hint display with 3 view modes (Simple / Standard / Detailed) |
@@ -383,6 +393,10 @@ memory:
 | `poker.virtual-threads.enabled` | `false` | Enable JDK 21 virtual threads for `aiExecutor` and `ioExecutor` (ADR-008) |
 | `poker.virtual-threads.ai-max-concurrency` | `64` | Semaphore concurrency cap for virtual-thread `aiExecutor` (`<= 0` for unbounded, ADR-009) |
 | `poker.virtual-threads.io-max-concurrency` | `64` | Semaphore concurrency cap for virtual-thread `ioExecutor` (`<= 0` for unbounded, ADR-009) |
+| `poker.ws.heartbeat-ms` | `5000` | STOMP bidirectional heartbeat interval (ms) |
+| `poker.room.disconnect-grace-ms` | `120000` | Disconnect seat-retention grace period (ms) |
+| `poker.room.human-turn-timeout-ms` | `30000` | Normal online turn & first disconnected turn timeout (ms) |
+| `poker.room.disconnected-turn-timeout-ms` | `10000` | Shortened turn timeout after confirmed disconnect or consecutive AFK (ms) |
 
 Observability endpoints (Actuator + Micrometer Prometheus, ADR-009): `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` (expose internally only; `poker-web/nginx.conf` does not proxy `/actuator/`).
 
@@ -442,8 +456,10 @@ See [docs/api/server-api.md](docs/api/server-api.md) for the full WebSocket API 
 ### Mid-term (P1)
 
 - [x] Lightweight session-token authentication & auto-restore (STOMP + REST)
-- [x] Game replay viewer (REST API + frontend step-by-step playback + God/Self view)
-- [ ] Agent decision dashboard -- reasoning logs and win-rate stats
+- [x] Game replay viewer (REST API + frontend step-by-step playback + God/Self view + AI Coach review)
+- [x] Replay-only AI decision reasoning trace (zero in-game telemetry spoiler, 6 strategic intents, board/search factors, expandable reasoning & blind-review auto-hide)
+- [x] Disconnect detection & reconnection recovery (5s STOMP heartbeat, 120s grace period, 30s→10s AFK/disconnect timeout, sit-out & host handover)
+- [x] Decoupled Tournament / Classic game modes, zero-sum chip ledger & WSOP fairness rules (incomplete all-in raise lock, clockwise odd-chip split, optional ante)
 
 ### Long-term (P2)
 
