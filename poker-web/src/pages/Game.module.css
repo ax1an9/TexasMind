@@ -43,6 +43,16 @@
   border-radius: 7px;
 }
 
+.modePill {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
 .phase {
   font-size: 11px;
   font-weight: 700;
@@ -489,19 +499,35 @@
 
 .inlineSummaryHeader, .inlineSummaryRow {
   display: grid;
-  grid-template-columns: minmax(140px, 1.8fr) repeat(3, minmax(76px, 1fr));
+  grid-template-columns: 62px minmax(140px, 1.8fr) repeat(3, minmax(68px, 1fr));
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   font-size: 13px;
   line-height: 1.4;
   padding: 9px 12px;
 }
 
-.inlineSummaryHeader > span:not(:first-child),
-.inlineSummaryRow > span:not(:first-child) {
+.inlineSummaryHeader > span:nth-child(n+3),
+.inlineSummaryRow > span:nth-child(n+3) {
   text-align: right;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.summaryRank {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.departedBadge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-secondary);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  margin-left: 4px;
 }
 
 .inlineSummaryHeader {
@@ -544,6 +570,60 @@
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border-subtle);
   margin-bottom: 8px;
+}
+
+.eliminatedSlot {
+  opacity: 0.65;
+}
+
+.slotMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.slotChips {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.eliminatedBadge {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--crimson-soft);
+  color: #fda4af;
+  border: 1px solid rgba(220, 76, 89, 0.4);
+}
+
+.eliminatedStatus {
+  font-size: 12px;
+  font-weight: 600;
+  color: #fda4af;
+}
+
+.spectatorBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.spectatorText, .spectatorBanner {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.spectatorBanner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(220, 76, 89, 0.1);
+  border: 1px solid rgba(220, 76, 89, 0.35);
+  color: #fda4af;
 }
 
 .slotName {

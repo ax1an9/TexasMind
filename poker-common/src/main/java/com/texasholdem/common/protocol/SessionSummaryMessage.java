@@ -35,6 +35,8 @@ public class SessionSummaryMessage extends ServerMessage {
         private int finalChips;
         private int netChange;
         private boolean busted;
+        private int rank;
+        private boolean departed;
 
         public PlayerSummary() {}
 
@@ -56,5 +58,9 @@ public class SessionSummaryMessage extends ServerMessage {
         public void setNetChange(int netChange) { this.netChange = netChange; }
         public boolean isBusted() { return busted; }
         public void setBusted(boolean busted) { this.busted = busted; }
+        public int getRank() { return rank; }
+        public void setRank(int rank) { this.rank = rank; }
+        public boolean isDeparted() { return departed; }
+        public void setDeparted(boolean departed) { this.departed = departed; }
     }
 }

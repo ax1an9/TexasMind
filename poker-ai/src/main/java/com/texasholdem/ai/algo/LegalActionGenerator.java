@@ -72,7 +72,7 @@ public final class LegalActionGenerator {
         int minIncrement = Math.max(1, state.getMinRaiseIncrement() > 0 ? state.getMinRaiseIncrement() : bigBlind);
         boolean canBet = currentBet == 0 && chips > 0;
         int minBet = canBet ? Math.min(bigBlind, chips) : 0;
-        boolean canRaise = currentBet > 0 && chips > toCall && maxTarget > currentBet;
+        boolean canRaise = self.canReopenRaise() && currentBet > 0 && chips > toCall && maxTarget > currentBet;
         int minRaiseTarget = canRaise ? Math.min(currentBet + minIncrement, maxTarget) : 0;
         return new ActionBounds(currentBet, toCall, chips, pot, bigBlind, minIncrement, maxTarget,
                 canBet, minBet, canRaise, minRaiseTarget);
@@ -94,9 +94,12 @@ public final class LegalActionGenerator {
                 return new ArrayList<Action>(unique.values());
             }
             unique.put("CALL:0", new CallAction(seatId));
+            if (!self.canReopenRaise()) {
+                return new ArrayList<Action>(unique.values());
+            }
         } else {
             unique.put("CHECK:0", new CheckAction(seatId));
-            if (bounds.chips() <= 0) {
+            if (bounds.chips() <= 0 || !self.canReopenRaise()) {
                 return new ArrayList<Action>(unique.values());
             }
         }
@@ -111,7 +114,7 @@ public final class LegalActionGenerator {
             }
         }
 
-        if (bounds.chips() > 0) {
+        if (bounds.chips() > 0 && (self.canReopenRaise() || bounds.maxTarget() <= bounds.currentBet())) {
             unique.put("ALL_IN:0", new AllInAction(seatId));
         }
 
@@ -128,6 +131,9 @@ public final class LegalActionGenerator {
             }
             return new BetAction(seatId, betAmount);
         } else {
+            if (!bounds.canRaise()) {
+                return null;
+            }
             int minRaiseTarget = bounds.currentBet() + minInc;
             if (bounds.maxTarget() <= bounds.currentBet() || minRaiseTarget >= bounds.maxTarget()) {
                 return null; // only ALL_IN can raise

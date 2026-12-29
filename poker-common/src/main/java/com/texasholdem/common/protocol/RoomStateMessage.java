@@ -9,6 +9,7 @@ public class RoomStateMessage extends ServerMessage {
     private List<PlayerSlot> players;
     private boolean canStart;
     private int maxPlayers;
+    private String gameMode;
 
     public RoomStateMessage() {
         super("ROOM_STATE");
@@ -37,6 +38,8 @@ public class RoomStateMessage extends ServerMessage {
     public void setCanStart(boolean canStart) { this.canStart = canStart; }
     public int getMaxPlayers() { return maxPlayers; }
     public void setMaxPlayers(int maxPlayers) { this.maxPlayers = maxPlayers; }
+    public String getGameMode() { return gameMode; }
+    public void setGameMode(String gameMode) { this.gameMode = gameMode; }
 
     public static class PlayerSlot {
         private String seatId;
@@ -44,6 +47,8 @@ public class RoomStateMessage extends ServerMessage {
         private boolean ai;
         private boolean host;
         private String agentType; // "simple", "react", or null
+        private int chips;
+        private boolean eliminated;
 
         public PlayerSlot() {}
 
@@ -69,5 +74,9 @@ public class RoomStateMessage extends ServerMessage {
         public void setHost(boolean host) { this.host = host; }
         public String getAgentType() { return agentType; }
         public void setAgentType(String agentType) { this.agentType = agentType; }
+        public int getChips() { return chips; }
+        public void setChips(int chips) { this.chips = chips; }
+        public boolean isEliminated() { return eliminated; }
+        public void setEliminated(boolean eliminated) { this.eliminated = eliminated; }
     }
 }

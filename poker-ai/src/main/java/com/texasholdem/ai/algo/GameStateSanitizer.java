@@ -52,7 +52,8 @@ public final class GameStateSanitizer {
                 Collections.<Card>emptyList(),
                 0,
                 state.getBigBlind(),
-                state.getMinRaiseIncrement());
+                state.getMinRaiseIncrement(),
+                state.getLastFullRaiseBet());
     }
 
     public static GameState determinize(GameState state, String viewerSeatId, Random rng) {
@@ -104,6 +105,7 @@ public final class GameStateSanitizer {
                 remainingDeck,
                 0,
                 state.getBigBlind(),
-                state.getMinRaiseIncrement());
+                state.getMinRaiseIncrement(),
+                state.getLastFullRaiseBet());
     }
 }

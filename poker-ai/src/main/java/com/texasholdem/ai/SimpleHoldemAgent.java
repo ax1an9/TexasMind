@@ -62,11 +62,15 @@ public final class SimpleHoldemAgent implements BuiltinAgent {
         }
 
         if (bounds.toCall() == 0) {
-            if (strength >= 0.75d && bounds.chips() > 0) {
+            if (strength >= 0.75d && bounds.chips() > 0 && self.canReopenRaise()) {
                 int betSize = Math.min(Math.max(bounds.bigBlind(),
                         bounds.currentBet() == 0 ? bounds.bigBlind() * 2 : bounds.currentBet() * 2), bounds.chips());
-                return bounds.currentBet() == 0 ? new BetAction(self.getSeatId(), betSize)
-                        : new RaiseAction(self.getSeatId(), self.getRoundContribution() + betSize);
+                if (bounds.currentBet() == 0) {
+                    return new BetAction(self.getSeatId(), betSize);
+                }
+                if (bounds.canRaise()) {
+                    return new RaiseAction(self.getSeatId(), self.getRoundContribution() + betSize);
+                }
             }
             return new CheckAction(self.getSeatId());
         }

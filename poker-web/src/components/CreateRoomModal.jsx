@@ -6,6 +6,7 @@ export default function CreateRoomModal({ onClose, onSubmit }) {
   const { t } = useTranslation(['room', 'common']);
   const [form, setForm] = useState({
     roomName: '',
+    gameMode: 'TOURNAMENT',
     maxPlayers: 6,
     smallBlind: 1,
     bigBlind: 2,
@@ -28,6 +29,17 @@ export default function CreateRoomModal({ onClose, onSubmit }) {
             {t('room:roomName')}
             <input value={form.roomName} onChange={e => update('roomName', e.target.value)}
               className={styles.input} required placeholder={t('room:roomNamePlaceholder')} />
+          </label>
+          <label className={styles.label}>
+            {t('room:gameMode')}
+            <select
+              value={form.gameMode}
+              onChange={e => update('gameMode', e.target.value)}
+              className={styles.input}
+            >
+              <option value="TOURNAMENT">{t('room:modeTournament')}</option>
+              <option value="CLASSIC">{t('room:modeClassic')}</option>
+            </select>
           </label>
           <div className={styles.row}>
             <label className={styles.label}>

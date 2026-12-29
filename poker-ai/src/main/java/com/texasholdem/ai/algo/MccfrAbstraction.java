@@ -57,7 +57,7 @@ public final class MccfrAbstraction {
             }
         }
 
-        if (allowRaise && bounds.chips() > 0) {
+        if (allowRaise && bounds.chips() > 0 && self.canReopenRaise()) {
             Action small = LegalActionGenerator.buildSizedAggressiveAction(seatId, bounds, BetSizingPolicy.SMALL_BET);
             Action med = LegalActionGenerator.buildSizedAggressiveAction(seatId, bounds, BetSizingPolicy.MED_BET);
             Action over = LegalActionGenerator.buildSizedAggressiveAction(seatId, bounds, BetSizingPolicy.OVER_BET);

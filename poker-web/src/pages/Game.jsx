@@ -44,6 +44,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
       // Do not clear gameResult if this is the SETTLED state update arriving around GAME_RESULT
       if (data.phase !== 'SETTLED') {
         setGameResult(null);
+        setSessionSummary(null);
       }
       if (prevHandRef.current !== null && prevHandRef.current !== data.handNumber) {
         setHint(null);
@@ -162,8 +163,28 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
   const isSettled = gameState?.phase === 'SETTLED';
   const inGame = gameState && gameState.phase !== 'WAITING';
   const isHost = roomState?.hostId === userId;
-  const myReady = roomState?.players?.find(p => p.seatId === userId)?.ready;
+  const mySlot = roomState?.players?.find(p => p.seatId === userId);
+  const myReady = mySlot?.ready;
+  const isEliminatedSpectator = Boolean(inGame && (!self || mySlot?.eliminated));
   const canStart = roomState?.canStart && isHost;
+  const roomModeLabel = roomState?.gameMode === 'CLASSIC'
+    ? t('game:modeClassic')
+    : t('game:modeTournament');
+
+  const formatRank = (rank) => {
+    if (rank === 1) return '🥇 #1';
+    if (rank === 2) return '🥈 #2';
+    if (rank === 3) return '🥉 #3';
+    if (rank > 3) return `#${rank}`;
+    return '—';
+  };
+
+  const sortedSummaryPlayers = [...(sessionSummary?.players || [])].sort((a, b) => {
+    const rankA = a.rank > 0 ? a.rank : Number.MAX_SAFE_INTEGER;
+    const rankB = b.rank > 0 ? b.rank : Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+    return b.finalChips - a.finalChips;
+  });
 
   const displayPot = (gameState?.pot?.totalPot > 0) ? gameState.pot.totalPot : lastPotAmount;
 
@@ -176,7 +197,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
       : t('game:durationSec', { sec: remainSecs });
   };
 
-  const showWaitingRoom = !inGame && roomState;
+  const showWaitingRoom = (!inGame || Boolean(sessionSummary)) && Boolean(roomState);
 
   return (
     <div className={styles.game}>
@@ -184,7 +205,8 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
         <div className={styles.headerLeft}>
           <span className={styles.brand}><span>♠</span> TexasMind</span>
           <span className={styles.roomPill}>{roomState?.roomName || roomName || roomId}</span>
-          {inGame && <span className={styles.phase}>{gameState?.phase}</span>}
+          {roomState?.gameMode && <span className={styles.modePill}>{roomModeLabel}</span>}
+          {inGame && !sessionSummary && <span className={styles.phase}>{gameState?.phase}</span>}
         </div>
         <div className={styles.headerRight}>
           <LanguageSwitcher />
@@ -203,17 +225,21 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
               </div>
               <div className={styles.inlineSummaryTable}>
                 <div className={styles.inlineSummaryHeader}>
+                  <span>{t('game:rankHeader')}</span>
                   <span>{t('game:playerHeader')}</span>
                   <span>{t('game:startingChips')}</span>
                   <span>{t('game:finalChips')}</span>
                   <span>{t('game:netProfit')}</span>
                 </div>
-                {[...(sessionSummary.players || [])]
-                  .sort((a, b) => b.finalChips - a.finalChips)
-                  .map(p => (
+                {sortedSummaryPlayers.map(p => (
                   <div key={p.seatId} className={`${styles.inlineSummaryRow} ${p.busted ? styles.bustedRow : ''}`}>
+                    <span className={styles.summaryRank}>{formatRank(p.rank)}</span>
                     <span className={styles.summaryName}>
-                      {p.seatId}{p.seatId === userId && t('game:youSuffix')}{p.busted && ' 💀'}
+                      {p.seatId}{p.seatId === userId && t('game:youSuffix')}
+                      {p.busted && ' 💀'}
+                      {p.departed && (
+                        <span className={styles.departedBadge}>{t('game:departedBadge')}</span>
+                      )}
                     </span>
                     <span>{p.startingChips}</span>
                     <span>{p.finalChips}</span>
@@ -231,7 +257,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
               {t('game:playerCount', { current: roomState.players.length, max: roomState.maxPlayers })}
             </h3>
             {roomState.players.map(p => (
-              <div key={p.seatId} className={styles.playerSlot}>
+              <div key={p.seatId} className={`${styles.playerSlot} ${p.eliminated ? styles.eliminatedSlot : ''}`}>
                 <span className={styles.slotName}>
                   {p.seatId}
                   {p.host && <span className={styles.hostBadge}>{t('common:host')}</span>}
@@ -240,22 +266,34 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                       {getAgentLabel(p.agentType || 'simple')}
                     </span>
                   )}
+                  {p.eliminated && (
+                    <span className={styles.eliminatedBadge}>{t('game:eliminated')}</span>
+                  )}
                   {p.seatId === userId && t('game:youSuffix')}
                 </span>
-                <span className={`${styles.readyStatus} ${p.ready ? styles.ready : styles.notReady}`}>
-                  {p.ready ? t('common:ready') : t('common:notReady')}
+                <span className={styles.slotMeta}>
+                  {typeof p.chips === 'number' && (
+                    <span className={styles.slotChips}>${p.chips}</span>
+                  )}
+                  {p.eliminated && !sessionSummary ? (
+                    <span className={styles.eliminatedStatus}>{t('game:eliminated')}</span>
+                  ) : (
+                    <span className={`${styles.readyStatus} ${p.ready ? styles.ready : styles.notReady}`}>
+                      {p.ready ? t('common:ready') : t('common:notReady')}
+                    </span>
+                  )}
+                  {isHost && p.ai && (
+                    <button className={styles.removeBotBtn} onClick={() => handleRemoveBot(p.seatId)}>
+                      {t('common:remove')}
+                    </button>
+                  )}
                 </span>
-                {isHost && p.ai && (
-                  <button className={styles.removeBotBtn} onClick={() => handleRemoveBot(p.seatId)}>
-                    {t('common:remove')}
-                  </button>
-                )}
               </div>
             ))}
           </div>
 
           <div className={styles.waitingActions}>
-            {!isHost && (
+            {!isHost && (!mySlot?.eliminated || Boolean(sessionSummary)) && (
               <button
                 className={myReady ? styles.unreadyBtn : styles.readyBtn}
                 onClick={handleReady}
@@ -353,28 +391,37 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
 
           <div className={styles.cockpit}>
             <section className={`${styles.cockpitCard} ${styles.heroZone} ${isMyTurn ? styles.heroActive : ''}`}>
-              <div className={styles.heroCards}>
-                {(self?.holeCards || []).map((c, idx) => (
-                  <div key={idx} className={idx === 0 ? styles.heroCardLeft : styles.heroCardRight}>
-                    <Card rank={c.rank} suit={c.suit} size="lg" />
-                  </div>
-                ))}
-              </div>
-              <div className={styles.heroInfo}>
-                <div className={styles.heroNameRow}>
-                  <span className={`${styles.turnDot} ${isMyTurn ? styles.turnDotOn : ''}`} />
-                  <span className={styles.heroName}>{self?.seatId || userId}</span>
-                  {self?.folded && <span className={styles.foldedTag}>{t('common:folded')}</span>}
+              {isEliminatedSpectator ? (
+                <div className={styles.spectatorBox}>
+                  <span className={styles.eliminatedBadge}>{t('game:eliminated')}</span>
+                  <div className={styles.spectatorText}>{t('game:spectatorBanner')}</div>
                 </div>
-                <div className={styles.heroChips}>${self?.chips ?? 0}</div>
-                {self?.roundContribution > 0 && (
-                  <div className={styles.heroBet}>{t('common:bet')}: ${self.roundContribution}</div>
-                )}
-                {self?.handRankDisplay && (
-                  <div className={styles.heroRank}>{self.handRankDisplay}</div>
-                )}
-                {self && <PlayerHUD playerId={self.seatId} isSelf={true} />}
-              </div>
+              ) : (
+                <>
+                  <div className={styles.heroCards}>
+                    {(self?.holeCards || []).map((c, idx) => (
+                      <div key={idx} className={idx === 0 ? styles.heroCardLeft : styles.heroCardRight}>
+                        <Card rank={c.rank} suit={c.suit} size="lg" />
+                      </div>
+                    ))}
+                  </div>
+                  <div className={styles.heroInfo}>
+                    <div className={styles.heroNameRow}>
+                      <span className={`${styles.turnDot} ${isMyTurn ? styles.turnDotOn : ''}`} />
+                      <span className={styles.heroName}>{self?.seatId || userId}</span>
+                      {self?.folded && <span className={styles.foldedTag}>{t('common:folded')}</span>}
+                    </div>
+                    <div className={styles.heroChips}>${self?.chips ?? 0}</div>
+                    {self?.roundContribution > 0 && (
+                      <div className={styles.heroBet}>{t('common:bet')}: ${self.roundContribution}</div>
+                    )}
+                    {self?.handRankDisplay && (
+                      <div className={styles.heroRank}>{self.handRankDisplay}</div>
+                    )}
+                    {self && <PlayerHUD playerId={self.seatId} isSelf={true} />}
+                  </div>
+                </>
+              )}
             </section>
 
             <section className={`${styles.cockpitCard} ${styles.controlsZone}`}>
@@ -386,6 +433,10 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                   {isHost && (
                     <button className={styles.startBtn} onClick={handleStartGame}>{t('game:startNext')}</button>
                   )}
+                </div>
+              ) : isEliminatedSpectator ? (
+                <div className={styles.waitingArea}>
+                  <div className={styles.spectatorBanner} role="status">{t('game:spectatorBanner')}</div>
                 </div>
               ) : (
                 <>
@@ -418,7 +469,7 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave }) {
                 <HintPanel
                   hint={hint}
                   onRequestHint={handleRequestHint}
-                  canRequest={!isSettled}
+                  canRequest={!isSettled && !isEliminatedSpectator}
                 />
               )}
             </section>

@@ -24,5 +24,12 @@
   "waitingHostAction": "Waiting for host to start next round",
   "hostStartHint": "Click \"Start Next Round\"",
   "startNext": "Start Next Round",
-  "waitingPlayers": "Waiting for other players..."
+  "waitingPlayers": "Waiting for other players...",
+  "modeTournament": "Tournament",
+  "modeClassic": "Classic",
+  "eliminated": "Eliminated",
+  "spectatorBanner": "You have been eliminated and are now spectating (hole cards hidden).",
+  "actionCappedHint": "Raising is locked for this round because the previous all-in was below the minimum raise.",
+  "rankHeader": "Rank",
+  "departedBadge": "Left table"
 }
