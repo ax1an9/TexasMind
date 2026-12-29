@@ -67,10 +67,83 @@
   border-color: rgba(236, 72, 153, 0.35);
 }
 
+.intentBadge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.intent_VALUE {
+  background: rgba(46, 189, 133, 0.16);
+  color: #34d399;
+  border-color: rgba(46, 189, 133, 0.4);
+}
+
+.intent_SEMI_BLUFF {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.intent_BLUFF {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.intent_POT_CONTROL {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+.intent_DEFEND {
+  background: rgba(167, 139, 250, 0.15);
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.38);
+}
+
+.intent_FOLD {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.fallbackBadge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.42);
+}
+
 .metricsRow {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.factorsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.factorPill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(229, 192, 110, 0.08);
+  border: 1px solid rgba(229, 192, 110, 0.22);
+  color: var(--gold);
 }
 
 .metricPill {
@@ -142,4 +215,41 @@
   font-size: 11px;
   line-height: 1.45;
   color: var(--text-secondary);
+}
+
+.reasoningWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reasoningToggle {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  color: var(--gold);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.reasoningToggle:hover {
+  border-color: var(--gold-border);
+}
+
+.reasoningBox {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(8, 11, 16, 0.65);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
 }

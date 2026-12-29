@@ -3,7 +3,21 @@ import { useTranslation } from 'react-i18next';
 import { useWebSocket } from '../context/WebSocketContext';
 import Card from '../components/Card';
 import DecisionTraceCard from '../components/DecisionTraceCard';
+import { getAgentLabel, KNOWN_INTENTS } from '../utils/agentLabels';
 import styles from './Replay.module.css';
+
+function hasAiTelemetry(action) {
+  if (!action) return false;
+  return Boolean(
+    action.agentType
+    || action.reasoning
+    || action.executionPath
+    || action.summary
+    || action.metrics
+    || (action.candidates && action.candidates.length > 0)
+    || (action.details && Object.keys(action.details).length > 0)
+  );
+}
 
 const RANK_BY_VALUE = {
   2: 'TWO', 3: 'THREE', 4: 'FOUR', 5: 'FIVE', 6: 'SIX',
@@ -43,6 +57,8 @@ export default function Replay({ onBack }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [godMode, setGodMode] = useState(true);
+  const [showAiReasoning, setShowAiReasoning] = useState(true);
+  const [aiListExpanded, setAiListExpanded] = useState(true);
   const [coachType, setCoachType] = useState('monte_carlo');
   const [analysis, setAnalysis] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -102,6 +118,20 @@ export default function Replay({ onBack }) {
 
   const actions = useMemo(() => hand?.actions || [], [hand]);
   const maxStep = actions.length;
+  const aiActionSteps = useMemo(
+    () => actions
+      .map((action, idx) => ({ step: idx + 1, action }))
+      .filter((item) => hasAiTelemetry(item.action)),
+    [actions]
+  );
+
+  const handleToggleGodMode = () => {
+    setGodMode((prev) => {
+      const next = !prev;
+      setShowAiReasoning(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!playing || stepIndex >= maxStep) {
@@ -202,8 +232,18 @@ export default function Replay({ onBack }) {
             </div>
           )}
           <button
+            type="button"
+            aria-pressed={showAiReasoning}
+            className={`${styles.toggleBtn} ${showAiReasoning ? styles.toggleActive : ''}`}
+            onClick={() => setShowAiReasoning((v) => !v)}
+          >
+            {showAiReasoning ? t('common:replayHideAiReasoning') : t('common:replayShowAiReasoning')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={godMode}
             className={styles.toggleBtn}
-            onClick={() => setGodMode((v) => !v)}
+            onClick={handleToggleGodMode}
           >
             {godMode ? t('common:replayGodView') : t('common:replaySelfView')}
           </button>
@@ -232,6 +272,7 @@ export default function Replay({ onBack }) {
                     setAnalysis(null);
                     setPlaying(false);
                     setStepIndex(0);
+                    if (!godMode) setShowAiReasoning(false);
                     setSelectedSession(s);
                     const nextHand = s.handNumbers?.[0] || null;
                     setSelectedHandNum(nextHand);
@@ -260,6 +301,7 @@ export default function Replay({ onBack }) {
                         setError(null);
                         setAnalysis(null);
                         setPlaying(false);
+                        if (!godMode) setShowAiReasoning(false);
                         setSelectedHandNum(num);
                       }}
                     >
@@ -397,18 +439,38 @@ export default function Replay({ onBack }) {
                       )}
                     </div>
                     {currentStepReview.aiRecommendation && (
-                      <DecisionTraceCard decision={currentStepReview.aiRecommendation} />
+                      <DecisionTraceCard
+                        key={`coach-${selectedSession?.sessionId}-${hand.handNumber}-${stepIndex}`}
+                        decision={currentStepReview.aiRecommendation}
+                      />
                     )}
                   </div>
                 )}
 
-                {currentAction && (currentAction.agentType || currentAction.reasoning || currentAction.executionPath || currentAction.summary) && (
-                  <DecisionTraceCard decision={currentAction} />
+                {currentAction && hasAiTelemetry(currentAction) && (
+                  showAiReasoning ? (
+                    <DecisionTraceCard
+                      key={`act-${selectedSession?.sessionId}-${hand.handNumber}-${stepIndex}`}
+                      decision={currentAction}
+                    />
+                  ) : (
+                    <div className={styles.aiHiddenNotice}>
+                      <span>{t('common:replayAiHiddenNotice')}</span>
+                      <button
+                        type="button"
+                        className={styles.inlineEnableBtn}
+                        onClick={() => setShowAiReasoning(true)}
+                      >
+                        {t('common:replayShowAiReasoning')}
+                      </button>
+                    </div>
+                  )
                 )}
 
                 <div className={styles.timeline}>
                   {actions.map((a, idx) => {
                     const stepReview = analysisByStep[idx + 1];
+                    const isAiStep = hasAiTelemetry(a);
                     return (
                       <button
                         key={idx}
@@ -418,6 +480,7 @@ export default function Replay({ onBack }) {
                         <span className={styles.phaseTag}>{a.phase}</span>
                         <span>{a.seatId}</span>
                         <strong>{a.actionType}{a.amount > 0 ? ` $${a.amount}` : ''}</strong>
+                        {isAiStep && <span className={styles.aiStepTag}>AI</span>}
                         {stepReview && (
                           <span className={`${styles.gradeDot} ${styles[`gradeDot_${stepReview.grade}`]}`} />
                         )}
@@ -425,6 +488,64 @@ export default function Replay({ onBack }) {
                     );
                   })}
                 </div>
+
+                {showAiReasoning && aiActionSteps.length > 0 && (
+                  <div className={styles.handAiPanel}>
+                    <div className={styles.handAiHeader}>
+                      <span className={styles.handAiTitle}>
+                        {t('common:replayHandAiListTitle')} ({aiActionSteps.length})
+                      </span>
+                      <button
+                        type="button"
+                        aria-expanded={aiListExpanded}
+                        className={styles.handAiToggle}
+                        onClick={() => setAiListExpanded((v) => !v)}
+                      >
+                        {aiListExpanded ? t('common:collapse') : t('common:expand')}
+                      </button>
+                    </div>
+                    {aiListExpanded && (
+                      <div className={styles.handAiList}>
+                        {aiActionSteps.map(({ step, action }) => {
+                          const intent = typeof action.details?.intent === 'string' ? action.details.intent : null;
+                          const isFallback = action.executionPath === 'fallback' || action.details?.fallback === true;
+                          const preview = action.summary || action.reasoning || '';
+                          return (
+                            <button
+                              key={step}
+                              type="button"
+                              className={`${styles.handAiRow} ${stepIndex === step ? styles.handAiRowActive : ''}`}
+                              onClick={() => { setPlaying(false); setStepIndex(step); }}
+                            >
+                              <div className={styles.handAiRowTop}>
+                                <span className={styles.handAiStepNum}>#{step}</span>
+                                <span className={styles.phaseTag}>{action.phase}</span>
+                                <span className={styles.handAiSeat}>{action.seatId}</span>
+                                <strong className={styles.handAiAction}>
+                                  {action.actionType}{action.amount > 0 ? ` $${action.amount}` : ''}
+                                </strong>
+                                {intent && (
+                                  <span className={`${styles.miniIntent} ${styles[`miniIntent_${intent}`] || ''}`}>
+                                    {KNOWN_INTENTS.has(intent) ? t(`common:intent_${intent}`) : intent}
+                                  </span>
+                                )}
+                                {isFallback && (
+                                  <span className={styles.miniFallback}>{t('common:badgeFallback')}</span>
+                                )}
+                                <span className={styles.handAiAgent}>
+                                  {getAgentLabel(action.agentType || action.executionPath)}
+                                </span>
+                              </div>
+                              {preview && (
+                                <div className={styles.handAiPreview}>{preview}</div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             ) : (
               <div className={styles.empty}>{t('common:thinking')}</div>

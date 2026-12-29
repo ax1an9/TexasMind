@@ -7,7 +7,6 @@ import Player from '../components/Player';
 import PlayerHUD from '../components/PlayerHUD';
 import ActionBar from '../components/ActionBar';
 import HintPanel from '../components/HintPanel';
-import DecisionTraceCard from '../components/DecisionTraceCard';
 import { getAgentLabel } from '../utils/agentLabels';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import styles from './Game.module.css';
@@ -534,25 +533,11 @@ export default function Game({ roomId, roomName, initialRoomState, onLeave, onRe
             </section>
 
             <section className={`${styles.cockpitCard} ${styles.advisorZone}`}>
-              {isSettled && gameResult?.aiDecisions?.length > 0 ? (
-                <div className={styles.aiReview}>
-                  <div className={styles.aiReviewHeader}>
-                    <span>{t('common:aiReasoningTitle')}</span>
-                    <span className={styles.aiReviewCount}>{gameResult.aiDecisions.length}</span>
-                  </div>
-                  <div className={styles.aiReviewList}>
-                    {gameResult.aiDecisions.map((d, idx) => (
-                      <DecisionTraceCard key={idx} decision={d} compact={true} />
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <HintPanel
-                  hint={hint}
-                  onRequestHint={handleRequestHint}
-                  canRequest={!isSettled && !isSpectating && !isEliminatedSpectator}
-                />
-              )}
+              <HintPanel
+                hint={hint}
+                onRequestHint={handleRequestHint}
+                canRequest={!isSettled && !isSpectating && !isEliminatedSpectator}
+              />
             </section>
           </div>
         </div>

@@ -13,7 +13,6 @@ import com.texasholdem.server.config.RoomTimeoutConfig;
 import com.texasholdem.server.metrics.PokerMetrics;
 import com.texasholdem.server.replay.ReplayRecorder;
 import com.texasholdem.server.service.BroadcastService;
-import com.texasholdem.server.service.DecisionTelemetryMapper;
 import com.texasholdem.server.service.GameStateProjection;
 import com.texasholdem.server.session.PlayerConnection;
 import com.texasholdem.server.stats.PlayerStatsService;
@@ -80,7 +79,6 @@ public class GameRoom {
     private String sessionId;
     private String hostId;
     private Map<String, Integer> startingChipsThisHand = new LinkedHashMap<>();
-    private final List<GameResultMessage.AiDecisionView> aiDecisionsThisHand = new ArrayList<>();
     private int lastPotAmount = 0;
     private long turnSequence = 0;
     private long currentTurnDeadlineEpochMs = 0L;
@@ -625,7 +623,6 @@ public class GameRoom {
             lastPotAmount = 0;
             lastGameResult = null;
             clearTurnDeadline();
-            aiDecisionsThisHand.clear();
             long seed = System.nanoTime();
             currentGameState = engine.startNewHand(gameConfig, seats, dealerIndexInActive, seed, handNumber);
             status = RoomStatus.PLAYING;
@@ -702,11 +699,6 @@ public class GameRoom {
         }
 
         clearTurnDeadline();
-
-        if (aiDecision != null) {
-            aiDecisionsThisHand.add(DecisionTelemetryMapper.toView(
-                    userId, action, currentGameState.getPhase(), aiDecision));
-        }
 
         if (replayRecorder != null) {
             replayRecorder.onActionTaken(sessionId, handNumber, action, currentGameState.getPhase(), aiDecision);
@@ -1010,7 +1002,7 @@ public class GameRoom {
         result.setWinnerSeatId(winnerId);
         result.setPotAmount(lastPotAmount);
         result.setChipChanges(chipChanges);
-        result.setAiDecisions(new ArrayList<>(aiDecisionsThisHand));
+        // Do not broadcast AI decision telemetry in-game; AI reasoning is replay-only.
         lastGameResult = result;
         broadcastService.sendToRoom(roomId, result);
     }

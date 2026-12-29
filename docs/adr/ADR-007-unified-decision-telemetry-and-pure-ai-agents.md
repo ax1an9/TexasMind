@@ -17,7 +17,7 @@ To expand TexasMind into a credible poker AI benchmark and playable multi-algori
 ### 1. Unified v2 Decision Telemetry Schema
 - Evolve `AgentDecision` in `poker-ai` with immutable `DecisionMetrics` (`equity`, `potOdds`, `ev`, `simulations`), `CandidateAction` (`actionType`, `amount`, `probability`, `ev`), `agentType`, `summary`, and `details` (`Map<String, Object>`), while keeping all v1 constructors/getters backward-compatible.
 - Mirror optional v2 fields in `GameResultMessage.AiDecisionView` (`poker-common`) and `ActionRecord` (`poker-server`) via a shared `DecisionTelemetryMapper`.
-- Preserve the **mid-hand fairness invariant**: AI telemetry is never sent to human players during an active hand; it is revealed only at `SETTLED` and in `Replay`.
+- Preserve the **mid-hand fairness invariant**: AI telemetry is never sent to human players during an active hand; it was initially revealed at `SETTLED` and in `Replay`, and tightened in 2026-12-29 (see Follow-up below) to be **Replay-only**.
 
 ### 2. Pure Non-LLM Algorithms & Hidden-Information Fairness
 - Implement all non-LLM algorithms under `poker-ai` (`com.texasholdem.ai.algo`) depending exclusively on `poker-core`:
@@ -42,3 +42,7 @@ To expand TexasMind into a credible poker AI benchmark and playable multi-algori
 - **Trade-offs**:
   - In-memory MCCFR startup pre-warming adds ~1 second to Spring Boot startup (configurable via `agent.mccfr.iterations`), in exchange for keeping the repository free of large binary blueprint files.
   - `IsMctsAgent` uses a 150ms live time budget to stay responsive in online rooms, trading search depth for predictable UX latency.
+
+## Follow-up Tightening (2026-12-29)
+
+- **Replay-Only AI Reasoning**: Removed in-game settlement broadcast (`GameResultMessage.aiDecisions`) and `Game.jsx` settlement AI review display so active table sessions never expose opponent AI telemetry. Complete v2 telemetry (`intent`, board/algorithm `details`, `confidence`, `fallback`, `metrics`, `candidates`, and expandable full `reasoning`) is persisted exclusively via `ReplayRecorder` and rendered in `Replay.jsx` / `DecisionTraceCard.jsx` (with blind-review auto-hide).
